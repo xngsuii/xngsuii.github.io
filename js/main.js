@@ -2308,7 +2308,11 @@ function setSideMenuOpen(open){
      1~2px 잘렸습니다. .measuring 이 셋을 다 굵게 하고 전환도 끕니다. */
   sideMenuItems.classList.add('measuring');
   sideMenuItems.style.width = 'auto';
-  let w = Math.ceil(sideMenuItems.getBoundingClientRect().width);
+  /* 창이 zoom(90%)으로 그려지면 getBoundingClientRect 는 줄어든 화면 크기를 돌려주는데
+     style.width 는 창 안의 크기로 읽힙니다 — 그대로 넣으면 10% 모자라 마지막 글자가
+     잘렸습니다(주인 지적). 배율로 나눠 창 안의 크기로 맞춥니다. */
+  const zs = uiScale();
+  let w = Math.ceil(sideMenuItems.getBoundingClientRect().width / zs);
   sideMenuItems.classList.remove('measuring');
   /* **남는 자리를 넘지 않게 자릅니다.** 지금은 데스크톱 9px·폰 6px 이 남지만, 서체가
      조금만 넓게 그려져도 모자랄 수 있습니다. 그대로 두면 사이드바가 가로로 넘쳐
@@ -2318,7 +2322,7 @@ function setSideMenuOpen(open){
   if(sideBox){
     const cs = getComputedStyle(sideBox);
     const room = sideBox.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
-               - sideMenuBtn.getBoundingClientRect().width;
+               - sideMenuBtn.getBoundingClientRect().width / zs;
     if(room > 0) w = Math.min(w, Math.floor(room));
   }
   sideMenuItems.style.width = '0px';
@@ -9929,7 +9933,7 @@ function setLyricsOpen(el, open, animate){
   el._lyrOpen = open;
   /* 지금 높이를 먼저 px 로 못박습니다 — auto 에서는 전환이 시작되지 않습니다 */
   el.classList.remove('lyr-done');
-  el.style.height = el.getBoundingClientRect().height + 'px';
+  el.style.height = el.offsetHeight + 'px';   // offset: 창이 zoom 으로 그려져도 창 안의 크기
   void el.offsetHeight;
   el.style.height = (open ? Math.min(el.scrollHeight, THEME_LYRICS_MAX) : 0) + 'px';
   el._lyrT = setTimeout(()=>{
@@ -16486,7 +16490,7 @@ document.addEventListener('dragstart', (e)=>{
     /* 칸 너비도 원본 그대로 옮깁니다 — 표에서 떼어내면 스스로 정할 수가 없습니다 */
     const srcCells = src.children, newCells = clone.children;
     for(let i = 0; i < srcCells.length; i++){
-      if(newCells[i]) newCells[i].style.width = srcCells[i].getBoundingClientRect().width + 'px';
+      if(newCells[i]) newCells[i].style.width = (srcCells[i].getBoundingClientRect().width / uiScale()) + 'px';   // 그림자도 창과 같은 배율
     }
     node = table;
   }
@@ -16570,7 +16574,7 @@ function initDragEngine(){
     /* 칸 너비는 표가 정해 주던 것이라 원본에서 재어 옮깁니다 */
     const from = visual.children, to = clone.children;
     for(let i = 0; i < from.length; i++){
-      if(to[i]) to[i].style.width = from[i].getBoundingClientRect().width + 'px';
+      if(to[i]) to[i].style.width = (from[i].getBoundingClientRect().width / uiScale()) + 'px';   // 그림자도 창과 같은 배율
     }
     return table;
   };
