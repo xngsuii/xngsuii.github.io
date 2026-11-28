@@ -2021,10 +2021,20 @@ function syncTrimToPortal(instant){
   const view = document.getElementById('view-portal');
   const pf = document.getElementById('portalFacts');
   if(!main || !view || !pf || !pf.offsetWidth) return;
-  const mr = main.getBoundingClientRect();
-  const L = mr.left + view.offsetLeft + pf.offsetLeft - main.scrollLeft;
-  const T = mr.top  + view.offsetTop  + pf.offsetTop  - main.scrollTop;
-  const R = L + pf.offsetWidth, B = T + pf.offsetHeight;
+  /* 표의 실제 자리(소수점까지) — 화면이 들어오며 떠오르는 중이면(view-enter) 그 이동만큼을
+     빼서 멈춘 뒤의 자리를 겨냥합니다. offsetLeft 같은 정수 값은 반올림 때문에 좌우가
+     1~2px 어긋나 쓰지 않습니다. */
+  const pr = pf.getBoundingClientRect();
+  let tx = 0, ty = 0;
+  try{
+    for(let el = pf; el && el !== main; el = el.parentElement){
+      const t = getComputedStyle(el).transform;
+      if(t && t !== 'none'){ const mx = new DOMMatrixReadOnly(t); tx += mx.m41; ty += mx.m42; }
+    }
+  }catch(_){}
+  { const z = uiScale(); tx *= z; ty *= z; }   // 창이 zoom 으로 줄어 있으면 이동량도 그만큼 작게 보입니다
+  const L = pr.left - tx, T = pr.top - ty;
+  const R = pr.right - tx, B = pr.bottom - ty;
   /* 표와 낫표 사이 15px(30.5 는 너무 넓다는 주인 판단). */
   const G = PF_TRIM_GAP;
   /* 원래 자리는 transform 의 영향을 받지 않는 offset 으로 잽니다.
@@ -2035,9 +2045,16 @@ function syncTrimToPortal(instant){
      이제 목표가 같으면 아무것도 건드리지 않습니다. */
   const host = document.querySelector('.trim-marks').getBoundingClientRect();
   if(instant) marks.forEach(m=> m.style.transition = 'none');
+  /* offsetLeft 는 정수로 반올림되어 양쪽이 1~2px 어긋났습니다 — 자리는 CSS 가 정한 대로
+     (왼쪽 둘은 left 값, 오른쪽 둘은 상자 오른쪽 끝, 위·아래 끝) 소수점까지 다시 셉니다. */
   marks.forEach(m=>{
-    const r = { left: host.left + m.offsetLeft, top: host.top + m.offsetTop };
-    r.right = r.left + m.offsetWidth; r.bottom = r.top + m.offsetHeight;
+    const w = m.offsetWidth, h = m.offsetHeight;
+    const isL = m.classList.contains('tm-tl') || m.classList.contains('tm-bl');
+    const isT = m.classList.contains('tm-tl') || m.classList.contains('tm-tr');
+    const left = isL ? host.left + parseFloat(getComputedStyle(m).left)
+                     : host.right - (parseFloat(getComputedStyle(m).right) || 0) - w;   // 오른쪽 둘도 right 값을 따릅니다
+    const top  = isT ? host.top : host.bottom - h;
+    const r = { left, top, right: left + w, bottom: top + h };
     let dx, dy;
     if(m.classList.contains('tm-tl')){ dx = L - G - r.left;  dy = T - G - r.top; }
     else if(m.classList.contains('tm-tr')){ dx = R + G - r.right; dy = T - G - r.top; }
@@ -7549,8 +7566,9 @@ function slideBodyIn(body, ghost, dir){
   box.style.overflow = 'hidden';
   const b = ghost._box;
   const br = body.getBoundingClientRect(), pr = box.getBoundingClientRect();
-  const gl = br.left - pr.left - box.clientLeft + box.scrollLeft;
-  const gt = br.top - pr.top - box.clientTop + box.scrollTop;
+  const zk = (box.offsetWidth && pr.width) ? pr.width / box.offsetWidth : 1;   // 창 배율(zoom) 되돌리기
+  const gl = (br.left - pr.left) / zk - box.clientLeft + box.scrollLeft;
+  const gt = (br.top - pr.top) / zk - box.clientTop + box.scrollTop;
   ghost.style.cssText += ';position:absolute;margin:0;pointer-events:none;left:' + gl + 'px;top:' + gt + 'px;width:' + b.w + 'px;height:' + b.h + 'px;';
   box.appendChild(ghost);
   const opt = { duration:350, easing:'cubic-bezier(.4,0,.2,1)' };
@@ -16505,6 +16523,14 @@ document.addEventListener('dragstart', (e)=>{
    · 손가락 — 0.4초 누르고 있어야 시작합니다. 그 전에 움직이면 스크롤입니다.
    · 마우스 — 누른 채 4px 만 움직이면 바로 시작합니다. 기다리게 하면
      고장난 것처럼 느껴지고, 마우스에는 '스크롤하려던 것'이 없습니다. */
+/* 창 전체 배율(css --ui-scale, 넓은 화면에서 .9). 창 밖(body)에 붙여 창 안의 것과
+   같은 크기로 그려야 하는 것(끌기 그림자 등)이 씁니다. */
+function uiScale(){
+  const aw = document.querySelector('.app-window');
+  const z = aw ? parseFloat(getComputedStyle(aw).zoom) : 1;
+  return (z > 0 && isFinite(z)) ? z : 1;
+}
+let ghostZ = 1;
 function initDragEngine(){
   const HOLD_MS = 400;        // 손가락: 이만큼 누르고 있어야 시작
   const MOVE_TOLERANCE = 8;   // 손가락: 그 전에 이만큼 움직이면 스크롤로 봅니다
@@ -16575,10 +16601,15 @@ function initDragEngine(){
     offY = startY - r.top;
     ghost = makeGhost(visual);
     ghost.classList.add('drag-ghost');
-    ghost.style.left = r.left + 'px';
-    ghost.style.top = r.top + 'px';
-    ghost.style.width = r.width + 'px';
-    ghost.style.height = r.height + 'px';
+    /* 창(.app-window)이 zoom 으로 작게 그려지는 동안, body 에 붙는 그림자도 같은 배율로
+       그립니다 — 안 그러면 글자는 원래 크기인 채 상자만 작아집니다. zoom 이 걸린 요소의
+       left/top 도 같은 배율로 곱해지므로 자리는 배율로 나눠 넣습니다. */
+    ghostZ = (visual.closest && visual.closest('.app-window')) ? uiScale() : 1;
+    ghost.style.zoom = ghostZ;
+    ghost.style.left = (r.left / ghostZ) + 'px';
+    ghost.style.top = (r.top / ghostZ) + 'px';
+    ghost.style.width = (r.width / ghostZ) + 'px';
+    ghost.style.height = (r.height / ghostZ) + 'px';
     ghost.style.margin = '0';
     document.body.appendChild(ghost);
     /* **들어올린 것은 제자리에서 사라집니다.** 손에 하나, 자리에 하나 —
@@ -16633,8 +16664,8 @@ function initDragEngine(){
       if(!active) return;
     }
     e.preventDefault();
-    ghost.style.left = (e.clientX - offX) + 'px';
-    ghost.style.top  = (e.clientY - offY) + 'px';
+    ghost.style.left = ((e.clientX - offX) / ghostZ) + 'px';
+    ghost.style.top  = ((e.clientY - offY) / ghostZ) + 'px';
 
     // 고스트 자신이 잡히지 않게 잠깐 숨기고 아래 요소를 찾습니다
     ghost.style.display = 'none';

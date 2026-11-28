@@ -6437,3 +6437,44 @@ body.dragging-now .pf-loose{display:block;}
 .pf.pf-enter .pf-list > *:not(.pf-loose){
   animation:pf-rise .42s cubic-bezier(.22,1,.36,1) both;animation-delay:var(--pf-d, 0ms);}
 @media (prefers-reduced-motion:reduce){ .pf.pf-enter *{animation:none !important;} }
+
+/* ---- 목록 상단바 제목과 사이드바 첫 메뉴를 함께 13.5px 올립니다 ----
+   제목이 낫표에서 45px 아래라 좌우(31.5px)보다 넓어 보였습니다. 상단바를 66 → 39px 로
+   낮춰(가운데 정렬이라 제목이 13.5px 올라감) 낫표에서 31.5px 에 오게 하고, 사이드바 위
+   여백도 26 → 12.5px 로 줄여 첫 메뉴가 제목과 계속 같은 줄에 서게 합니다.
+   폴더 탭 줄이 상단바 안으로 10px 당겨져 있던 것은 풀어(0) 단추와 겹치지 않게 합니다 —
+   제목 아래에서 탭까지는 13.5px 입니다. 상세 화면의 막대(ARCHIVE 글 등)는 그대로입니다. */
+@media (min-width:769px){
+  .view:not(.detail-view) > .topbar{height:39px;}
+  .sidebar{padding-top:12.5px;}
+  .folder-dd.ftab-row{margin-top:0;}
+}
+/* PAIR · OC 의 ALL — 폴더 줄이 없으니(display:none) 목록이 폴더 줄 자리를 메우려고 위로
+   10px 당긴 것이 상단바(39px)에 바로 붙어 버렸습니다. 폴더 줄이 숨은 때는 썸네일이
+   상단바 아래 12px(폴더 탭 밑줄 → 썸네일과 같은 간격)에서 시작하게 합니다. */
+@media (min-width:769px){
+  #view-pair:has(#pairFolderDD[style*="none"]) #postGrid,
+  #view-oc:has(#ocFolderDD[style*="none"]) #ocGrid{margin-top:2px;}
+}
+
+
+
+
+/* ---- 창 전체를 90% 로 (주인 요청, 2026-11-29) ----
+   패널이 화면을 너무 크게 차지해서, 안의 모든 것(글자·사진·간격)을 같은 비율로 작게
+   그립니다(zoom). 배치는 그대로이고 크기만 줄어 칸 수나 간격을 다시 맞출 필요가 없습니다.
+   재단선은 창 밖(body)에 있으므로 배율을 직접 곱해 같은 자리에 둡니다.
+   letterbox 가 있는 넓은 화면(1100px 초과)에만 겁니다 — 태블릿·폰은 화면을 꽉 채우는
+   배치라 줄이면 가장자리가 빕니다.
+   창 밖에 붙는 것들(메뉴 창·라이트박스·위젯 팝업·스티커·사진 도구줄)은 원래 크기입니다.
+   끌기 그림자는 main.js 가 같은 배율로 맞춥니다(uiScale). */
+@media (min-width:1101px){
+  :root{--ui-scale:.9;
+    --trim-left-x:calc(var(--trim-gap) + (var(--sidebar-w) + var(--main-pad-l) / 2) * var(--ui-scale));}
+  .app-window{zoom:var(--ui-scale);}
+  .trim-marks{
+    width:calc(var(--panel-w) * var(--ui-scale) + var(--trim-gap) * 2);
+    height:calc(var(--panel-h) * var(--ui-scale) + var(--trim-gap) * 2);
+    left:calc(50% - (var(--panel-w) * var(--ui-scale) + var(--trim-gap) * 2) / 2);
+    top:calc(50% - (var(--panel-h) * var(--ui-scale) + var(--trim-gap) * 2) / 2);}
+}
