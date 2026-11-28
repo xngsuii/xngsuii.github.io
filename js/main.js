@@ -389,6 +389,9 @@ let state = {
   stickers:[],
   /* PORTAL — 사이드바 맨 아래의 바깥 사이트 목록 [{id, name, url}] */
   portalLinks:[],
+  portalUpdated:'',
+  portalGroups:[],
+  portalMadeBy:'',
   /* 위젯 — [{id, name, on, where, mobile, order, icon, x, y, min, html, css}] */
   widgets:[],
   /* 커서 그림 네 가지 — {default, pointer, text, grab} 각각 {src,x,y,name} 또는 null */
@@ -826,6 +829,9 @@ async function loadState(){
      그래야 이미 만들어둔 폴더가 사라지지 않습니다. */
   state.pairCats = normalizePairCats(await storageGet('pairCats', null));
   state.portalLinks = normalizePortalLinks(await storageGet('portalLinks', null));
+  { const u = await storageGet('portalUpdated', null); state.portalUpdated = typeof u === 'string' ? u : ''; }
+  state.portalGroups = normalizePortalGroups(await storageGet('portalGroups', null));
+  { const m = await storageGet('portalMadeBy', null); state.portalMadeBy = typeof m === 'string' ? m : ''; }
   state.widgets = normalizeWidgets(await storageGet('widgets', null));
   state.cursors = normalizeCursors(await storageGet('cursors', null));
   state.cursorFx = normalizeCursorFx(await storageGet('cursorFx', null));
@@ -1412,6 +1418,40 @@ function activateView(view){
   viewEnterTimer = setTimeout(()=> el.classList.remove('view-enter'), VIEW_ENTER_MS);
   if(view === 'home') restartHomeIntro();
 }
+/* 재단선은 화면이 바뀌는 모든 길(activateView)에서 맞춥니다 — PORTAL 이면 표로,
+   아니면 제자리로. 함수가 뒤에 있어 typeof 로 확인합니다. */
+const _activateViewBase = activateView;
+activateView = function(view){
+  const wasOn = !!document.getElementById('view-' + view)?.classList.contains('active');
+  _activateViewBase(view);
+  if(typeof syncTrimToPortal === 'function') syncTrimToPortal(false);
+  /* PORTAL 에 새로 들어올 때만 성분표를 한 줄씩 떠올립니다(이미 보고 있으면 그대로) */
+  if(view === 'portal' && !wasOn && typeof pfPlayEnter === 'function') pfPlayEnter();
+};
+/* ---- 성분표가 한 줄씩 떠오르기 ----
+   표의 줄(제목·막대·사이트 줄·각주…)마다 --i 순번을 적고 .pf-enter 를 붙이면, CSS 가
+   순번만큼 늦게 아래에서 떠오르게 합니다. 끝나면 timer 로 떼어 냅니다 — 다른 탭에서는
+   animationend 가 오지 않을 수 있어서입니다. 줄이 많아도 전체가 너무 길어지지 않게
+   간격을 줄여 끝을 약 0.9초 안에 맞춥니다. */
+let pfEnterTimer = null;
+function pfPlayEnter(){
+  const box = document.getElementById('portalFacts');
+  const inner = box && box.querySelector('.pf-in');
+  if(!inner) return;
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const items = [];
+  [...inner.children].forEach(el=>{
+    if(el.classList.contains('pf-list')) [...el.children].forEach(r=>{ if(!r.classList.contains('pf-loose')) items.push(r); });
+    else items.push(el);
+  });
+  const step = Math.min(45, 900 / Math.max(1, items.length));
+  items.forEach((el, k)=> el.style.setProperty('--pf-d', Math.round(k * step) + 'ms'));
+  box.classList.remove('pf-enter');
+  void box.offsetWidth;
+  box.classList.add('pf-enter');
+  clearTimeout(pfEnterTimer);
+  pfEnterTimer = setTimeout(()=> box.classList.remove('pf-enter'), Math.round(items.length * step) + 500);
+}
 
 const navItems = document.querySelectorAll('.nav-item');
 const pairSub = document.getElementById('pairSub');
@@ -1419,9 +1459,6 @@ const ocSub = document.getElementById('ocSub');
 const archiveSub = document.getElementById('archiveSub');
 navItems.forEach(btn=>{
   btn.addEventListener('click', ()=>{
-    /* PORTAL 은 화면이 아니라 링크 목록이라 data-view 가 없습니다 —
-       여기서는 아무 일도 하지 않고, 자기 단추의 처리기가 목록만 폅니다.
-       '지금 여기'(.active)도 받지 않습니다: 머무는 곳이 아니기 때문입니다. */
     if(!btn.dataset.view) return;
     navItems.forEach(b=>b.classList.remove('active')); btn.classList.add('active');
     activateView(btn.dataset.view);
@@ -1429,7 +1466,6 @@ navItems.forEach(btn=>{
     pairSub.classList.toggle('open', btn.dataset.view==='pair');
     ocSub.classList.toggle('open', btn.dataset.view==='oc');
     archiveSub.classList.toggle('open', btn.dataset.view==='archive');
-    portalSub?.classList.remove('open');   // 한 번에 한 목록만 펼칩니다
     /* 큰 메뉴를 누르면 하위 카테고리는 늘 첫 항목으로 돌아갑니다 */
     if(btn.dataset.view==='pair'){
       currentPairFilter=defaultCatId(PAIR_CAT_NAV);
@@ -1563,7 +1599,7 @@ function openNavSection(nav){
   document.querySelector(`.nav-item[data-view="${nav.view}"]`).classList.add('active');
   activateView(nav.view);
   markCurrentView(nav.view);
-  [pairSub, ocSub, archiveSub, portalSub].forEach(el=> el?.classList.toggle('open', el===nav.subEl()));
+  [pairSub, ocSub, archiveSub].forEach(el=> el?.classList.toggle('open', el===nav.subEl()));
 }
 
 function renderNavSub(nav){
@@ -1698,10 +1734,10 @@ function normalizePortalLinks(list){
   return list.filter(x=> x && x.url).map(x=>({
     id: String(x.id || ('pl' + Date.now() + Math.random().toString(36).slice(2,6))),
     name: String(x.name || '').trim() || String(x.url),
-    url: String(x.url)
+    url: String(x.url),
+    group: String(x.group || '')   // PORTAL 분류 id — 없으면 분류 밖
   }));
 }
-const portalSub = document.getElementById('portalSub');
 const portalRow = document.getElementById('portalRow');
 let draggedPortalId = null;
 let portalTarget = null;
@@ -1709,85 +1745,320 @@ let portalTarget = null;
 function closeOtherNavSubs(){
   [pairSub, ocSub, archiveSub].forEach(el=> el?.classList.remove('open'));
 }
+/* 사이드바의 PORTAL 줄 + 성분표 — 이름은 예전 그대로 두어 부르는 곳(로드·편집 모드
+   전환)을 건드리지 않습니다. 링크가 없으면 보는 사람에게는 빈 표일 뿐이라 줄째
+   감춥니다. 편집 모드에서는 표 안의 ＋ 로 더해야 하므로 남깁니다. */
 function renderPortalSub(){
-  if(!portalSub || !portalRow) return;
   const links = state.portalLinks || [];
-  /* 링크가 없으면 보는 사람에게는 빈 메뉴일 뿐이라 줄째 감춥니다.
-     편집 모드에서는 ＋ 를 눌러야 하므로 남깁니다. */
-  const show = links.length > 0 || isLoggedIn;
-  portalRow.style.display = show ? '' : 'none';
-  if(!show) portalSub.classList.remove('open');
-  portalSub.innerHTML = '';
-  links.forEach(link=>{
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'nav-sub-item portal-item';
-    btn.dataset.plid = link.id;
-    btn.title = link.url;
-    /* ↗ 는 이름 **안**에 둡니다 — .nav-sub-item 은 space-between 이라 형제로
-       두면 ✎ 자리인 오른쪽 끝까지 밀려가 '여기를 누르면 나간다'로 안 읽힙니다. */
-    btn.innerHTML = `<span class="ns-name">${escapeHtml(link.name)}<span class="ns-ext">↗</span></span>`
-      + `<span class="ns-edit" data-editonly title="이름·주소 수정">✎</span>`;
-    btn.addEventListener('click', (e)=>{
-      e.stopPropagation();
-      if(e.target.closest('.ns-edit')){
-        if(!isLoggedIn) return;
-        openPortalModal(link);
-        return;
-      }
-      /* noopener 는 새 탭이 이쪽 창을 건드리지 못하게 합니다(카드 링크와 같습니다) */
-      window.open(link.url, '_blank', 'noopener');
+  if(portalRow) portalRow.style.display = (links.length > 0 || isLoggedIn) ? '' : 'none';
+  renderPortalFacts();
+}
+/* 'Last updated' 에 적는 날 — 표의 다른 숫자처럼 짧게(26.11.29) */
+function portalToday(){
+  const d = new Date();
+  const p2 = n=> String(n).padStart(2, '0');
+  return p2(d.getFullYear() % 100) + '.' + p2(d.getMonth() + 1) + '.' + p2(d.getDate());
+}
+function savePortalLinks(){
+  state.portalUpdated = portalToday();
+  storageSet('portalUpdated', state.portalUpdated);
+  return storageSet('portalLinks', state.portalLinks);
+}
+
+/* ============================================================
+   PORTAL 성분표 — 영양성분표(Nutrition Facts)를 본뜬 목록
+   ------------------------------------------------------------
+   굵은 제목 → 1회 제공량 → 굵은 막대 → 'Amount Per Visit' / Sites 수 →
+   중간 막대 → 'Link*' 머리 → 사이트 줄(이름 굵게 · ↗) → 굵은 막대 →
+   Last updated → 각주. 테두리는 그리지 않습니다 — 재단선 넷이 꼭짓점을 잡습니다.
+   편집 모드: 줄마다 ✎(이름·주소 창), 줄을 끌어 순서 바꾸기, 맨 아래 '＋ 사이트 추가'.
+   ============================================================ */
+const PF_ARROW = '<svg class="pf-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5"/></svg>';
+const PF_PEN = '<svg class="pf-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M11.35 2.72a1.4 1.4 0 0 1 1.93 1.93l-8.33 8.33-2.67.73.73-2.67z"/></svg>';
+const PF_X = '<svg class="pf-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>';
+function normalizePortalGroups(list){
+  if(!Array.isArray(list)) return [];
+  return list.filter(g=> g && g.id).map(g=>({ id:String(g.id), name:String(g.name || '').trim() || 'GROUP' }));
+}
+function savePortalGroups(){ return storageSet('portalGroups', state.portalGroups); }
+/* 분류가 없어진 사이트(지운 분류를 가리키던 것)는 분류 밖으로 읽습니다 */
+function pfGroupOf(link){
+  return (state.portalGroups || []).some(g=> g.id === link.group) ? link.group : '';
+}
+let draggedPortalGroupId = null;
+
+/* ---- 성분표 그리기 ----
+   분류(굵은 줄 + 오른쪽 사이트 수) 아래 그 분류의 사이트가 들여쓴 보통 굵기로 붙고,
+   분류 없는 사이트는 맨 뒤에 굵은 한 줄로 섭니다(영양성분표의 'Protein' 처럼).
+   편집 모드:
+   · 사이트 줄을 끌어 다른 사이트 위에 놓으면 그 자리·그 분류로, 분류 줄 위에 놓으면
+     그 분류의 맨 위로 갑니다. 끄는 동안 맨 아래에 '분류 밖으로' 칸이 나타납니다.
+   · 분류 줄도 끌어 다른 분류 위에 놓으면 순서가 바뀝니다.
+   · 'Link*' 줄 왼쪽의 ＋ 분류 로 새 분류, 분류 이름은 눌러서 바로 고칩니다, ✕ 는 분류만
+     지우고 사이트는 분류 밖으로 내보냅니다.
+   끄는 동안에는 상태를 바꾸고 다시 그립니다 — 끌기 엔진은 처음 잡은 요소에 dragend 를
+   보내므로 그 요소가 문서에서 빠져도 처리기는 돕니다. 새로 그린 줄 가운데 끌고 있는 것은
+   감춰(.pf-dragging) 빈자리로 보이게 합니다. */
+function renderPortalFacts(){
+  const box = document.getElementById('portalFacts');
+  if(!box) return;
+  const links = state.portalLinks || [];
+  const groups = state.portalGroups || [];
+  const n = links.length;
+  box.innerHTML = `<div class="pf-in">
+    <h2 class="pf-title">Portal Facts</h2>
+    <div class="pf-line pf-serving"><span>Serving Size</span><b>1 click</b></div>
+    <div class="pf-bar pf-bar-thick"></div>
+    <div class="pf-line pf-small"><span>Amount Per Visit</span></div>
+    <div class="pf-line pf-cal"><span><b>Sites</b> ${n}</span><span>Tabs per click 1</span></div>
+    <div class="pf-bar pf-bar-mid"></div>
+    <div class="pf-line pf-dv">${isLoggedIn ? '<button type="button" class="pf-gadd">＋ 분류</button>' : '<span></span>'}<b>Link*</b></div>
+    <div class="pf-rule"></div>
+    <div class="pf-list" id="pfList"></div>
+    <div class="pf-bar pf-bar-thick"></div>
+    <div class="pf-line pf-upd"><span>Made by</span><span class="pf-madeby"${isLoggedIn ? ' contenteditable="true" spellcheck="false"' : ''}>${escapeHtml(state.portalMadeBy || '@xngsuii')}</span></div>
+    <div class="pf-rule"></div>
+    <div class="pf-line pf-upd"><span>Last updated</span><span>${escapeHtml(state.portalUpdated || '—')}</span></div>
+    <div class="pf-bar pf-bar-mid"></div>
+    <p class="pf-note">*Links open in a new tab. Daily Values are based on a 2,000-click diet. Your daily values may be higher or lower depending on your curiosity.</p>
+    <p class="pf-note">*Do we drift through the universe alone after we die?</p></div>`;
+  /* Made by — 편집 모드에서 그 자리를 눌러 고칩니다(Enter 저장, Escape 되돌림) */
+  const mb = box.querySelector('.pf-madeby');
+  if(mb && isLoggedIn){
+    mb.addEventListener('keydown', (e)=>{
+      if(e.key === 'Enter'){ e.preventDefault(); mb.blur(); }
+      if(e.key === 'Escape'){ mb.textContent = state.portalMadeBy || '@xngsuii'; mb.blur(); }
+    });
+    mb.addEventListener('blur', ()=>{
+      const v = mb.textContent.trim();
+      if(!v){ mb.textContent = state.portalMadeBy || '@xngsuii'; return; }
+      if(v === (state.portalMadeBy || '@xngsuii')) return;
+      state.portalMadeBy = v;
+      storageSet('portalMadeBy', v);
+    });
+  }
+  const list = box.querySelector('#pfList');
+
+  const linkRow = (link, inGroup)=>{
+    const row = document.createElement('div');
+    row.className = 'pf-row' + (inGroup ? ' pf-sub' : '') + (link.id === draggedPortalId ? ' pf-dragging' : '');
+    row.dataset.pfkey = 'l' + link.id;
+    row.title = link.url;
+    row.innerHTML = `<span class="pf-name">${escapeHtml(link.name)}</span>`
+      + (isLoggedIn ? `<button type="button" class="pf-edit" title="이름·주소 수정">${PF_PEN}</button>` : '')
+      + `<span class="pf-go">${PF_ARROW}</span>`;
+    row.addEventListener('click', (e)=>{
+      if(e.target.closest('.pf-edit')){ if(isLoggedIn) openPortalModal(link); return; }
+      window.open(link.url, '_blank', 'noopener');   // noopener: 새 탭이 이 창을 못 건드리게
     });
     if(isLoggedIn){
-      /* 순서 바꾸기 — 카테고리 목록과 같은 방식입니다. 끌고 있는 요소를
-         다시 그려 없애면 dragend 가 오지 않아 순서가 저장되지 않으므로,
-         여기서도 요소만 옮깁니다. */
-      btn.draggable = true;
-      btn.addEventListener('dragstart', ()=>{ draggedPortalId = link.id; btn.classList.add('dragging'); });
-      btn.addEventListener('dragend', async ()=>{
-        btn.classList.remove('dragging');
-        if(!draggedPortalId) return;
-        draggedPortalId = null;
-        await savePortalLinks();
-      });
-      btn.addEventListener('dragover', (e)=>{
-        if(!draggedPortalId || draggedPortalId===link.id) return;
+      row.draggable = true;
+      row.addEventListener('dragstart', ()=>{ draggedPortalId = link.id; draggedPortalGroupId = null; });
+      row.addEventListener('dragend', pfDragEnd);
+      row.addEventListener('dragover', (e)=>{
+        if(!draggedPortalId || draggedPortalId === link.id) return;
         e.preventDefault();
-        const list = state.portalLinks;
-        const from = list.findIndex(x=>x.id===draggedPortalId);
-        const to   = list.findIndex(x=>x.id===link.id);
-        if(from<0 || to<0) return;
-        const play = flipByKey(portalSub, '.nav-sub-item', 'plid');
-        list.splice(to, 0, list.splice(from, 1)[0]);
-        const dragEl = portalSub.querySelector(`.nav-sub-item[data-plid="${draggedPortalId}"]`);
-        if(dragEl) portalSub.insertBefore(dragEl, from < to ? btn.nextSibling : btn);
-        play();
+        const r = row.getBoundingClientRect();
+        pfMoveLink(pfGroupOf(link), link.id, (e.clientY - r.top) > r.height / 2);
       });
     }
-    portalSub.appendChild(btn);
-  });
-  if(isLoggedIn && !links.length){
-    const hint = document.createElement('div');
-    hint.className = 'ns-hint';
-    hint.setAttribute('data-editonly', '');
-    hint.innerText = '＋ 로 사이트를 더해보세요';
-    portalSub.appendChild(hint);
-  }
-}
-function savePortalLinks(){ return storageSet('portalLinks', state.portalLinks); }
+    return row;
+  };
 
-document.getElementById('portalBtn')?.addEventListener('click', (e)=>{
-  e.stopPropagation();
-  const open = !portalSub.classList.contains('open');
-  closeOtherNavSubs();
-  portalSub.classList.toggle('open', open);
-});
-document.getElementById('portalAddBtn')?.addEventListener('click', (e)=>{
-  e.stopPropagation();
-  if(!isLoggedIn) return;
-  closeOtherNavSubs();
-  portalSub.classList.add('open');
-  openPortalModal(null);
+  groups.forEach(g=>{
+    const mine = links.filter(l=> pfGroupOf(l) === g.id);
+    const head = document.createElement('div');
+    head.className = 'pf-row pf-group' + (g.id === draggedPortalGroupId ? ' pf-dragging' : '');
+    head.dataset.pfkey = 'g' + g.id;
+    head.innerHTML = `<span class="pf-name pf-gname"${isLoggedIn ? ' contenteditable="true" spellcheck="false"' : ''}>${escapeHtml(g.name)}</span>`
+      + `<span class="pf-count">${mine.length}</span>`
+      + (isLoggedIn ? `<button type="button" class="pf-gdel" title="분류 지우기(사이트는 남습니다)">${PF_X}</button>` : '');
+    if(isLoggedIn){
+      const nm = head.querySelector('.pf-gname');
+      nm.addEventListener('keydown', (e)=>{
+        if(e.key === 'Enter'){ e.preventDefault(); nm.blur(); }
+        if(e.key === 'Escape'){ nm.textContent = g.name; nm.blur(); }
+      });
+      nm.addEventListener('blur', ()=>{
+        const v = nm.textContent.trim();
+        if(!v){ nm.textContent = g.name; return; }
+        if(v === g.name) return;
+        g.name = v; savePortalGroups();
+      });
+      head.querySelector('.pf-gdel').addEventListener('click', async ()=>{
+        state.portalGroups = state.portalGroups.filter(x=> x !== g);
+        links.forEach(l=>{ if(l.group === g.id) l.group = ''; });
+        savePortalGroups(); await savePortalLinks();
+        renderPortalFacts();
+      });
+      /* 이름 칸에서 누른 것은 끌기가 아니라 글 고치기입니다 — 끌기 엔진은
+         contenteditable 안의 누름을 지나보내므로 그대로 둡니다. */
+      head.draggable = true;
+      head.addEventListener('dragstart', ()=>{ draggedPortalGroupId = g.id; draggedPortalId = null; });
+      head.addEventListener('dragend', pfDragEnd);
+      head.addEventListener('dragover', (e)=>{
+        if(draggedPortalId){ e.preventDefault(); pfMoveLink(g.id, null, false); return; }
+        if(!draggedPortalGroupId || draggedPortalGroupId === g.id) return;
+        e.preventDefault();
+        const arr = state.portalGroups;
+        const from = arr.findIndex(x=> x.id === draggedPortalGroupId);
+        const to = arr.indexOf(g);
+        if(from < 0 || to < 0) return;
+        pfReorder(()=> arr.splice(to, 0, arr.splice(from, 1)[0]));
+      });
+    }
+    list.appendChild(head);
+    mine.forEach(l=> list.appendChild(linkRow(l, true)));
+  });
+  links.filter(l=> !pfGroupOf(l)).forEach(l=> list.appendChild(linkRow(l, false)));
+
+  if(isLoggedIn){
+    /* 끄는 동안에만 보이는 칸 — 분류 밖(맨 아래 굵은 줄)으로 꺼냅니다 */
+    const loose = document.createElement('div');
+    loose.className = 'pf-loose';
+    loose.textContent = '여기에 놓으면 분류 밖으로';
+    loose.addEventListener('dragover', (e)=>{
+      if(!draggedPortalId) return;
+      e.preventDefault();
+      pfMoveLink('', null, true);
+    });
+    list.appendChild(loose);
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.className = 'pf-add';
+    add.innerHTML = '<span>＋ 사이트 추가</span>';
+    add.addEventListener('click', ()=> openPortalModal(null));
+    list.appendChild(add);
+    box.querySelector('.pf-gadd').addEventListener('click', ()=>{
+      const g = { id:'pg' + Date.now(), name:'GROUP' };
+      state.portalGroups.push(g);
+      savePortalGroups();
+      renderPortalFacts();
+      /* 새 분류는 이름부터 고치게 이름 칸에 글자를 모두 골라 둡니다 */
+      const nm = box.querySelector(`.pf-group[data-pfkey="g${g.id}"] .pf-gname`);
+      if(nm){
+        nm.focus({ preventScroll:true });
+        const rg = document.createRange(); rg.selectNodeContents(nm);
+        const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(rg);
+      }
+    });
+  }
+  if(typeof syncTrimToPortal === 'function') syncTrimToPortal(false);
+}
+/* 순서·분류를 바꾸고 다시 그리면서 줄들이 제자리에서 미끄러지게 합니다(FLIP) */
+function pfReorder(mutate){ pfLiveMove(mutate); }
+/* 끌고 있는 사이트를 group 으로 옮기고, refId 가 있으면 그 줄의 앞(after 면 뒤)에,
+   없으면 group 의 맨 위(after 면 맨 뒤)에 둡니다. 바뀐 게 없으면 그리지 않습니다. */
+function pfMoveLink(group, refId, after){
+  const arr = state.portalLinks;
+  const cur = arr.find(x=> x.id === draggedPortalId);
+  if(!cur) return;
+  const rest = arr.filter(x=> x !== cur);
+  let at;
+  if(refId){
+    at = rest.findIndex(x=> x.id === refId) + (after ? 1 : 0);
+  }else{
+    const members = rest.map((x, k)=> [x, k]).filter(([x])=> pfGroupOf(x) === group);
+    if(members.length) at = after ? members[members.length - 1][1] + 1 : members[0][1];
+    else at = after ? rest.length : 0;
+  }
+  const same = pfGroupOf(cur) === group && arr.indexOf(cur) === at;
+  if(same) return;
+  pfLiveMove(()=>{
+    cur.group = group;
+    rest.splice(at, 0, cur);
+    state.portalLinks = rest;
+  });
+}
+/* FLIP 을 다시 그리기와 함께 — 키(data-pfkey)가 같으면 새 요소로 이어 받습니다 */
+function pfLiveMove(mutate){
+  const list = document.getElementById('pfList');
+  const before = new Map();
+  if(list) list.querySelectorAll('.pf-row').forEach(el=> before.set(el.dataset.pfkey, el.getBoundingClientRect().top));
+  mutate();
+  renderPortalFacts();
+  const list2 = document.getElementById('pfList');
+  if(!list2) return;
+  list2.querySelectorAll('.pf-row').forEach(el=>{
+    const b = before.get(el.dataset.pfkey);
+    if(b == null) return;
+    const dy = b - el.getBoundingClientRect().top;
+    if(!dy) return;
+    el.style.transition = 'none';
+    el.style.transform = `translateY(${dy}px)`;
+    void el.offsetWidth;
+    el.style.transition = 'transform .2s ease';
+    el.style.transform = '';
+  });
+}
+async function pfDragEnd(){
+  const wasLink = !!draggedPortalId, wasGroup = !!draggedPortalGroupId;
+  draggedPortalId = null; draggedPortalGroupId = null;
+  if(wasGroup) savePortalGroups();
+  if(wasLink || wasGroup){ await savePortalLinks(); }
+  renderPortalFacts();
+}
+
+/* ---- 재단선(낫표)을 성분표 꼭짓점으로 ----
+   PORTAL 화면에서는 표에 테두리가 없으므로, 패널 네 모서리의 재단선이 표의 네
+   꼭짓점으로 미끄러져 와 붙습니다(ㄱ 의 꺾인 점 = 표의 꼭짓점). 떠나면 제자리로.
+   움직임은 transform 으로만 줍니다 — left/right 를 섞어 쓰는 원래 자리를 건드리면
+   전환이 걸리지 않습니다. 표 자리는 getBoundingClientRect 가 아니라 offset 으로
+   잽니다: 화면이 들어올 때 20px 떠오르는 움직임(view-enter) 도중에 재면 그만큼
+   어긋난 곳을 겨냥하기 때문입니다. 이동량은 정수로 반올림해 선이 번지지 않게 합니다. */
+var PF_TRIM_GAP = 15;   // var: syncTrimToPortal 이 이 줄보다 먼저 불려도 TDZ 로 멈추지 않게
+function syncTrimToPortal(instant){
+  const marks = document.querySelectorAll('.trim-marks > i');
+  if(!marks.length) return;
+  const on = document.getElementById('view-portal')?.classList.contains('active') && !isMobileWidth();
+  const apply = (fn)=>{
+    if(instant) marks.forEach(m=> m.style.transition = 'none');
+    fn();
+    if(instant){ void marks[0].offsetWidth; marks.forEach(m=> m.style.transition = ''); }
+  };
+  if(!on){ apply(()=> marks.forEach(m=> m.style.transform = '')); return; }
+  const main = document.querySelector('.main');
+  const view = document.getElementById('view-portal');
+  const pf = document.getElementById('portalFacts');
+  if(!main || !view || !pf || !pf.offsetWidth) return;
+  const mr = main.getBoundingClientRect();
+  const L = mr.left + view.offsetLeft + pf.offsetLeft - main.scrollLeft;
+  const T = mr.top  + view.offsetTop  + pf.offsetTop  - main.scrollTop;
+  const R = L + pf.offsetWidth, B = T + pf.offsetHeight;
+  /* 표와 낫표 사이 15px(30.5 는 너무 넓다는 주인 판단). */
+  const G = PF_TRIM_GAP;
+  /* 원래 자리는 transform 의 영향을 받지 않는 offset 으로 잽니다.
+     예전에는 transform 을 잠깐 걷고 쟀다가 되돌렸는데, 그 '되돌림'이 전환을 끈 채로
+     목표값을 다시 넣는 것이라 **움직이는 도중에 한 번 더 불리면 그 자리에서 목표로
+     순간 이동**했습니다. 표를 그린 뒤·표 크기 관찰 등으로 들어오자마자 두세 번
+     불리므로, 0.6초 움직임이 거의 보이지 않을 만큼 빨라 보였습니다(주인 지적).
+     이제 목표가 같으면 아무것도 건드리지 않습니다. */
+  const host = document.querySelector('.trim-marks').getBoundingClientRect();
+  if(instant) marks.forEach(m=> m.style.transition = 'none');
+  marks.forEach(m=>{
+    const r = { left: host.left + m.offsetLeft, top: host.top + m.offsetTop };
+    r.right = r.left + m.offsetWidth; r.bottom = r.top + m.offsetHeight;
+    let dx, dy;
+    if(m.classList.contains('tm-tl')){ dx = L - G - r.left;  dy = T - G - r.top; }
+    else if(m.classList.contains('tm-tr')){ dx = R + G - r.right; dy = T - G - r.top; }
+    else if(m.classList.contains('tm-bl')){ dx = L - G - r.left;  dy = B + G - r.bottom; }
+    else { dx = R + G - r.right; dy = B + G - r.bottom; }
+    const tf = `translate(${dx.toFixed(2)}px, ${dy.toFixed(2)}px)`;   // 반올림하면 양쪽 간격이 1px 씩 달라졌습니다
+    if(m.style.transform !== tf) m.style.transform = tf;
+  });
+  if(instant){ void marks[0].offsetWidth; marks.forEach(m=> m.style.transition = ''); }
+}
+/* 표 높이는 이제 내용만큼이라(사이트를 더하거나 글꼴이 늦게 도착하면 달라집니다)
+   표의 크기 변화도 지켜봅니다. */
+if(window.ResizeObserver && document.getElementById('portalFacts')){
+  new ResizeObserver(()=>{
+    clearTimeout(syncTrimToPortal._r);
+    syncTrimToPortal._r = setTimeout(()=> syncTrimToPortal(false), 30);
+  }).observe(document.getElementById('portalFacts'));
+}
+window.addEventListener('resize', ()=>{
+  clearTimeout(syncTrimToPortal._t);
+  syncTrimToPortal._t = setTimeout(()=> syncTrimToPortal(true), 80);
 });
 
 function openPortalModal(link){
@@ -1813,10 +2084,10 @@ document.getElementById('plSaveBtn')?.addEventListener('click', async ()=>{
   /* 창이 떠 있는 사이 지워졌으면 저장할 곳이 없습니다 */
   if(link && !state.portalLinks.includes(link)) return;
   if(link){ link.name = name || url; link.url = url; }
-  else state.portalLinks.push({ id:'pl'+Date.now(), name: name || url, url });
+  else state.portalLinks.push({ id:'pl'+Date.now(), name: name || url, url, group:'' });
+  const pr = savePortalLinks();
   renderPortalSub();
-  portalSub.classList.add('open');
-  await savePortalLinks();
+  await pr;
 });
 document.getElementById('plDeleteBtn')?.addEventListener('click', async ()=>{
   const link = portalTarget;
@@ -1824,8 +2095,9 @@ document.getElementById('plDeleteBtn')?.addEventListener('click', async ()=>{
   closeModal('modalPortal');
   if(!link || !isLoggedIn) return;
   state.portalLinks = state.portalLinks.filter(x=> x!==link);
+  const pr = savePortalLinks();
   renderPortalSub();
-  await savePortalLinks();
+  await pr;
 });
 ['plName','plUrl'].forEach(id=>{
   document.getElementById(id)?.addEventListener('keydown', (e)=>{
@@ -1979,7 +2251,6 @@ function openArchiveCategory(cat){
      누르면 OC 목록이 펼쳐진 채로 남아 있었습니다 — '한 번에 한 목록만'이라는
      큰 메뉴 쪽 규칙과 어긋났습니다. */
   ocSub.classList.remove('open');
-  portalSub?.classList.remove('open');
   renderArchive();
 }
 document.querySelectorAll('#archiveSub .nav-sub-item').forEach(btn=>{
@@ -2044,7 +2315,7 @@ function openManageView(name){
   navItems.forEach(b=> b.classList.remove('active'));
   activateView(name);
   markCurrentView(name);
-  [pairSub, ocSub, archiveSub, portalSub].forEach(el=> el?.classList.remove('open'));
+  [pairSub, ocSub, archiveSub].forEach(el=> el?.classList.remove('open'));
 }
 sideMenuBtn?.addEventListener('click', (e)=>{
   e.stopPropagation();
@@ -3753,7 +4024,7 @@ document.querySelector('.nav')?.addEventListener('click', async (e)=>{
   /* ✎ 는 이름 바꾸기·삭제 창을 여는 것이라 화면을 옮기지 않습니다.
      PORTAL 도 마찬가지입니다 — 목록을 펴거나 **새 탭**을 열 뿐이라 쓰던 글은
      이 화면에 그대로 남습니다. 물어볼 것이 없습니다. */
-  if(e.target.closest('.ns-edit, #portalRow, #portalSub')) return;
+  if(e.target.closest('.ns-edit')) return;
   e.preventDefault(); e.stopPropagation();
   if(!(await allowLeaveEditing())) return;
   btn.click();
@@ -3809,7 +4080,7 @@ window.addEventListener('popstate', async ()=>{
 
 /* 큰 메뉴인지. const 가 아니라 함수인 까닭: markCurrentView 는 이 칸보다 먼저
    불릴 수 있고(applyEditMode), 그때 const 를 만지면 TDZ 로 터집니다. */
-function rtIsMenu(v){ return v === 'pair' || v === 'oc' || v === 'archive'; }
+function rtIsMenu(v){ return v === 'pair' || v === 'oc' || v === 'archive' || v === 'portal'; }
 /* 예전 글의 id 가 글자일 수도 있어 느슨하게 견줍니다 */
 function rtSameId(a, b){ return String(a) === String(b); }
 /* var 입니다 — 위와 같은 까닭으로, 아직 안 만들어졌어도 undefined 로 읽혀
@@ -3859,7 +4130,6 @@ function rtGoMenu(view){
   pairSub.classList.toggle('open', view === 'pair');
   ocSub.classList.toggle('open', view === 'oc');
   archiveSub.classList.toggle('open', view === 'archive');
-  portalSub?.classList.remove('open');
 }
 
 /* 주소를 뜯습니다. 모르는 모양이면 null — 부르는 쪽이 '없는 글'로 넘깁니다. */
@@ -3970,7 +4240,7 @@ function rtOpen(t){
 function rtNotFound(){
   rtReplace('');
   navItems.forEach(b=> b.classList.remove('active'));
-  [pairSub, ocSub, archiveSub, portalSub].forEach(el=> el && el.classList.remove('open'));
+  [pairSub, ocSub, archiveSub].forEach(el=> el && el.classList.remove('open'));
   activateView('notfound');
   markCurrentView('notfound');
 }

@@ -57,6 +57,13 @@ const SCALAR_KEYS = ['profile', 'siteName', 'homeIntro', 'homeBanner', 'archiveS
                      /* PORTAL — 사이드바 맨 아래의 바깥 사이트 목록.
                         [{id, name, url}] 뿐이라 아주 작습니다. */
                      'portalLinks',
+                     /* PORTAL 성분표의 'Last updated' — 목록을 마지막으로 고친 날('26.11.29').
+                        글자 하나입니다. */
+                     'portalUpdated',
+                     /* PORTAL 성분표의 분류 — [{id, name}]. 사이트는 link.group 으로 가리킵니다. */
+                     'portalGroups',
+                     /* PORTAL 성분표의 'Made by' 값(예: '@xngsuii') — 글자 하나 */
+                     'portalMadeBy',
                      /* 위젯 — 켬/끔, 놓을 자리, 순서, 아이콘, 팝업 좌표.
                         직접 만든 위젯의 HTML·CSS 도 여기 들어가지만 글자뿐이라
                         작습니다. 단, 위젯 CSS 안에 data: 그림을 박으면 그건
