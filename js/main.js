@@ -6372,11 +6372,15 @@ function fitLogRows(){
   if(!scroll) return;
   const row = scroll.querySelector('tbody tr');
   if(!row) return;
-  const rowH = row.getBoundingClientRect().height;
+  /* 줄·머리 높이는 배율(uiScale)로 나눠 칸 높이(clientHeight)와 같은 단위로 맞춥니다 —
+     창이 90% 로 그려지며 getBoundingClientRect 만 줄어, 들어가는 줄 수를 10% 많게 셌고
+     표에 스크롤이 생겼습니다(주인 지적). */
+  const zs = uiScale();
+  const rowH = row.getBoundingClientRect().height / zs;
   const boxH = scroll.clientHeight;
   if(rowH <= 0 || boxH <= 0) return;      // 아직 안 보이는 화면 — 잴 수 없습니다
   const head = scroll.querySelector('thead');
-  const headH = head ? head.getBoundingClientRect().height : 0;
+  const headH = head ? head.getBoundingClientRect().height / zs : 0;
   /* 소수점 높이가 반올림되며 1px 이 모자라 스크롤이 생기는 것을 막으려고
      0.5px 만 봐줍니다. 넘치는 쪽보다 한 줄 덜 넣는 쪽이 안전합니다. */
   const fit = Math.max(1, Math.floor((boxH - headH + 0.5) / rowH));
@@ -12237,11 +12241,15 @@ function fitArchiveRows(){
   if(!scroll) return;
   const row = scroll.querySelector('tbody tr');
   if(!row) return;
-  const rowH = row.getBoundingClientRect().height;
+  /* 줄·머리 높이는 배율(uiScale)로 나눠 칸 높이(clientHeight)와 같은 단위로 맞춥니다 —
+     창이 90% 로 그려지며 getBoundingClientRect 만 줄어, 들어가는 줄 수를 10% 많게 셌고
+     표에 스크롤이 생겼습니다(주인 지적). */
+  const zs = uiScale();
+  const rowH = row.getBoundingClientRect().height / zs;
   const boxH = scroll.clientHeight;
   if(rowH <= 0 || boxH <= 0) return;      // 아직 안 보이는 화면 — 잴 수 없습니다
   const head = scroll.querySelector('thead');
-  const headH = head ? head.getBoundingClientRect().height : 0;
+  const headH = head ? head.getBoundingClientRect().height / zs : 0;
   /* 소수점 높이가 정수로 반올림되며 1px 이 모자라 스크롤이 생기는 것을 막으려고
      0.5px 만 봐줍니다. 넘치는 쪽보다 한 줄 덜 넣는 쪽이 안전합니다. */
   const phoneFit = arcFillPhone(scroll, row, headH);
@@ -12252,6 +12260,251 @@ function fitArchiveRows(){
   renderArchive();
   arcRowsFitting = false;
 }
+
+/* ============================================================
+   OOC 카드 보기 (주인 요청, 2026-11-30)
+   ------------------------------------------------------------
+   OOC 는 AI 채팅에 쓰는 지시문을 모아 두는 곳이라, 글을 열지 않고 내용을 보고 바로
+   복사할 수 있게 카드로도 볼 수 있습니다. **저장된 글은 하나도 바꾸지 않습니다** —
+   그릴 때 글 안의 복사 칸(.copy-box)을 꺼내 카드에 보여 줄 뿐입니다.
+     · 복사 칸이 여러 개면 카드 안에서 ‹ 1 / 3 › 으로 넘기고, 복사는 지금 보이는 장.
+     · 복사 칸이 없으면 ``` 코드 블록을 칸처럼 꺼내고, 그것도 없으면 본문 전체.
+   카드를 누르면 예전처럼 글이 열립니다. 줄 목록 / 카드는 상단바의 두 단추로 고르고,
+   고른 것은 기기마다 따로 기억합니다(localStorage 'arcOocView').
+   카드 크기는 고정이고, 한 쪽에 들어가는 장수는 그린 뒤 재서 맞춥니다(fitOocCards).
+   ============================================================ */
+var OOC_VIEW_KEY = 'arcOocView';
+function oocView(){
+  try{ const v = localStorage.getItem(OOC_VIEW_KEY); return v === 'list' ? 'list' : 'card'; }catch(_){ return 'card'; }
+}
+function setOocView(v){
+  try{ localStorage.setItem(OOC_VIEW_KEY, v); }catch(_){}
+  arcPage = 1;
+  renderArchive();
+}
+function oocCardMode(){ return currentArchiveCategory === 'ooc' && oocView() === 'card'; }
+var oocCardsPerPage = 0;
+var oocCardsFitting = false;
+var oocSegIdx = new Map();   // 카드마다 지금 보고 있는 장(세션 동안만)
+var oocSegCache = new Map();
+/* 본문 글자 — 줄(<div>, <p>, <br> …)마다 줄바꿈을 넣어 읽습니다 */
+var OOC_BLOCK = /^(DIV|P|LI|UL|OL|H[1-6]|BLOCKQUOTE|PRE|TR|TABLE|SECTION)$/;
+function oocPlainText(el){
+  let out = '';
+  const nl = ()=>{ if(out && !out.endsWith('\n')) out += '\n'; };
+  const walk = (node)=>{
+    node.childNodes.forEach(n=>{
+      if(n.nodeType === 3){ out += n.data; return; }
+      if(n.nodeType !== 1) return;
+      if(n.tagName === 'BR'){ out += '\n'; return; }
+      if(n.matches && n.matches('.cb-copy, .code-block-copy, script, style, button')) return;
+      const block = OOC_BLOCK.test(n.tagName);
+      if(block) nl();
+      walk(n);
+      if(block) nl();
+    });
+  };
+  walk(el);
+  return out.replace(/\n{3,}/g, '\n\n').trim();
+}
+/* 카드에 보일 장들: [{title, text}] */
+/* 카드 미리보기 글 — 줄바꿈을 빼고 한 줄로 이어 보여줍니다(LOG 카드와 같은 방식, 주인 요청).
+   복사는 원문 그대로입니다. */
+function oocPreview(t){ return String(t || '').replace(/\s*\n\s*/g, ' ').trim(); }
+function oocSegments(item){
+  const html = item.content || '';
+  const key = item.id + ':' + html.length + ':' + html.slice(-40);
+  if(oocSegCache.has(key)) return oocSegCache.get(key);
+  /* template 안에서 읽습니다 — 보통 div 에 넣으면 문서 밖이어도 브라우저가 안의 사진을
+     불러오려 해서 blob:// 주소마다 오류가 찍혔습니다. template 은 아무것도 불러오지 않습니다. */
+  const tpl = document.createElement('template');
+  tpl.innerHTML = html;
+  const d = tpl.content;
+  let segs = [...d.querySelectorAll('.copy-box')].map(b=>({
+    title: (b.querySelector('.cb-title')?.textContent || '').trim(),
+    text: copyBoxText(b)
+  })).filter(s=> s.text.trim() || s.title);
+  if(!segs.length){
+    const t = oocPlainText(d);
+    const re = /```[^\n]*\n?([\s\S]*?)```/g;
+    let m;
+    while((m = re.exec(t))) if(m[1].trim()) segs.push({ title:'', text:m[1].replace(/\n$/, '') });
+    if(!segs.length && t) segs = [{ title:'', text:t }];
+  }
+  if(!segs.length) segs = [{ title:'', text:'' }];
+  oocSegCache.set(key, segs);
+  return segs;
+}
+var OOC_ICON_CARD = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="4.6" height="4.6" rx=".8"/><rect x="8.9" y="2.5" width="4.6" height="4.6" rx=".8"/><rect x="2.5" y="8.9" width="4.6" height="4.6" rx=".8"/><rect x="8.9" y="8.9" width="4.6" height="4.6" rx=".8"/></svg>';
+var OOC_ICON_LIST = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4h7.5M6 8h7.5M6 12h7.5"/><circle cx="3" cy="4" r=".9"/><circle cx="3" cy="8" r=".9"/><circle cx="3" cy="12" r=".9"/></svg>';
+/* 상단바의 보기 전환 단추 — OOC 에서만 보입니다 */
+function paintOocViewToggle(){
+  if(!OOC_ICON_CARD) return;   // 아이콘 줄이 아직 실행 전(맨 처음 그리기) — 다음 그리기에서 만듭니다
+  let t = document.getElementById('oocViewToggle');
+  if(!t){
+    const acts = document.querySelector('#view-archive > .topbar .topbar-actions');
+    if(!acts) return;
+    t = document.createElement('div');
+    t.id = 'oocViewToggle';
+    t.className = 'ooc-view-toggle';
+    t.innerHTML = `<button type="button" data-v="card" title="카드로 보기">${OOC_ICON_CARD}</button>`
+      + `<button type="button" data-v="list" title="줄 목록으로 보기">${OOC_ICON_LIST}</button>`;
+    t.addEventListener('click', (e)=>{
+      const b = e.target.closest('button[data-v]');
+      if(!b || b.dataset.v === oocView()) return;
+      setOocView(b.dataset.v);
+    });
+    acts.appendChild(t);
+  }
+  t.style.display = currentArchiveCategory === 'ooc' ? '' : 'none';
+  const v = oocView();
+  t.querySelectorAll('button[data-v]').forEach(b=> b.classList.toggle('on', b.dataset.v === v));
+}
+function renderOocCards(wrap, items, pageItems, start, displayNo, allFolder, totalPages, pag){
+  let html = '';
+  pageItems.forEach((item, i)=>{
+    const lockedF = allFolder ? arcLockedFolderOf(item) : null;
+    const checked = arcSelectedIds.has(item.id);
+    const segs = lockedF ? [{ title:'', text:'' }] : oocSegments(item);
+    const k = Math.min(oocSegIdx.get(item.id) || 0, segs.length - 1);
+    const seg = segs[k];
+    /* 부제목이 없으면 그 줄을 비워 두지 않고 내용이 한 줄 더(4줄) 보입니다(주인 요청) */
+    const noSub = !(item.subtitle || '').trim();
+    html += `<article class="oocd-card${checked?' selected':''}${lockedF?' locked':''}${noSub?' no-sub':''}" data-abs="${start+i}">`
+      + `<div class="oocd-hd"><span class="oocd-t">${lockedF?'<span class="arc-lk-mark">🔒</span>':''}${item.pinned&&!lockedF?'<span class="arc-pin-tag">📌</span> ':''}<span class="${lockedF?'arc-lk-txt':''}">${escapeHtml(item.title || '')}</span></span>`
+      + (arcSelectMode && !lockedF
+          ? `<div class="gallery-check${checked?' checked':''}">${checked?'✓':''}</div>`
+          : `<span class="oocd-no">${displayNo.get(item) || ''}</span>`)
+      + `</div>`
+      /* 줄 사이의 빈 칸(.oocd-sp) — 카드가 칸을 채우려 커질 때 남는 높이를 세 곳에
+         나눠 받습니다(CSS 의 flex 비율). 한 곳에만 몰려 휑해지지 않게 합니다. */
+      + `<i class="oocd-sp oocd-sp1"></i>`
+      + `<div class="oocd-sub">${escapeHtml(item.subtitle || '')}</div>`
+      + `<i class="oocd-sp oocd-sp2"></i>`
+      + `<div class="oocd-body">${lockedF ? '' : (seg.title ? `<b class="oocd-bt">${escapeHtml(seg.title)}</b>` : '') + escapeHtml(oocPreview(seg.text))}</div>`
+      + `<i class="oocd-sp oocd-sp3"></i>`
+      + `<div class="oocd-ft"><span class="oocd-date">${escapeHtml(item.date || '')}</span>`
+      + (segs.length > 1 ? `<span class="oocd-pg"><button type="button" class="oocd-pbtn" data-d="-1" aria-label="이전">‹</button><span class="oocd-pn">${k+1} / ${segs.length}</span><button type="button" class="oocd-pbtn" data-d="1" aria-label="다음">›</button></span>` : '')
+      + (lockedF ? '' : `<button type="button" class="oocd-copy" title="복사"></button>`)
+      + `</div></article>`;
+  });
+  wrap.innerHTML = `<div class="oocd-scroll"><div class="oocd-grid">${html}</div></div>`
+    + `<div class="log-pagination-slot">${totalPages>1?`<div class="log-pagination">${pag}</div>`:''}</div>`;
+  renderArcFolderBar();
+  wrap.querySelectorAll('.oocd-card[data-abs]').forEach(card=>{
+    const item = items[Number(card.dataset.abs)];
+    const paint = ()=>{
+      const segs = oocSegments(item);
+      const k = Math.min(oocSegIdx.get(item.id) || 0, segs.length - 1);
+      const seg = segs[k];
+      const body = card.querySelector('.oocd-body');
+      if(body) body.innerHTML = (seg.title ? `<b class="oocd-bt">${escapeHtml(seg.title)}</b>` : '') + escapeHtml(oocPreview(seg.text));
+      const pn = card.querySelector('.oocd-pn');
+      if(pn) pn.textContent = (k + 1) + ' / ' + segs.length;
+    };
+    const step = (d)=>{
+      const n = oocSegments(item).length;
+      if(n < 2) return false;
+      oocSegIdx.set(item.id, ((oocSegIdx.get(item.id) || 0) + d + n) % n);
+      paint();
+      return true;
+    };
+    /* 본문 위에서 가로 휠(트랙패드, 또는 Shift+휠)이나 옆으로 쓸기로도 장을 넘깁니다
+       (갤러리 사진 넘기기와 같은 동작, 주인 요청). 한 번 굴림에 한 장 — 트랙패드는 한 번
+       쓸 때 휠 사건이 여러 번 오므로 잠깐 잠급니다. 넘길 장이 없으면 가로채지 않습니다. */
+    const bodyEl = card.querySelector('.oocd-body');
+    if(bodyEl && oocSegments(item).length > 1){
+      let wheelLock = 0;
+      bodyEl.addEventListener('wheel', (e)=>{
+        const dx = wheelDeltaX(e);
+        if(!dx) return;
+        e.preventDefault();
+        const now = Date.now();
+        if(now < wheelLock) return;
+        wheelLock = now + 450;
+        step(dx > 0 ? 1 : -1);
+      }, { passive:false });
+      let sx = 0, sy = 0, swiping = false;
+      bodyEl.addEventListener('touchstart', (e)=>{
+        const t = e.touches[0]; sx = t.clientX; sy = t.clientY; swiping = true;
+      }, { passive:true });
+      bodyEl.addEventListener('touchend', (e)=>{
+        if(!swiping) return;
+        swiping = false;
+        const t = e.changedTouches[0];
+        const dx = t.clientX - sx, dy = t.clientY - sy;
+        if(Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+        step(dx < 0 ? 1 : -1);
+        /* 쓸고 난 뒤 따라오는 click 이 글을 열지 않게 한 번 막습니다 */
+        card._swallowClick = Date.now() + 400;
+      }, { passive:true });
+    }
+    card.addEventListener('click', async (e)=>{
+      if(card._swallowClick && Date.now() < card._swallowClick){ e.stopPropagation(); return; }
+      const pb = e.target.closest('.oocd-pbtn');
+      if(pb){
+        e.stopPropagation();
+        step(Number(pb.dataset.d));
+        return;
+      }
+      const cp = e.target.closest('.oocd-copy');
+      if(cp){
+        e.stopPropagation();
+        const segs = oocSegments(item);
+        const seg = segs[Math.min(oocSegIdx.get(item.id) || 0, segs.length - 1)];
+        const ok = await copyText(seg.text);
+        clearTimeout(cp._t);
+        cp.classList.remove('done', 'fail');
+        cp.classList.add(ok ? 'done' : 'fail');
+        cp._t = setTimeout(()=> cp.classList.remove('done', 'fail'), 1400);
+        return;
+      }
+      const lk0 = allFolder ? arcLockedFolderOf(item) : null;
+      if(lk0){ openFolderUnlock(lk0, ()=> renderArchive()); return; }
+      if(arcSelectMode){
+        if(arcSelectedIds.has(item.id)) arcSelectedIds.delete(item.id);
+        else arcSelectedIds.add(item.id);
+        renderArchive();
+        return;
+      }
+      openArcView(item);
+    });
+    if(isLoggedIn){
+      card.setAttribute('draggable', 'true');
+      card.addEventListener('dragstart', ()=>{ draggedArcId = item.id; card.classList.add('dragging'); });
+      card.addEventListener('dragend', ()=>{ card.classList.remove('dragging'); draggedArcId = null; });
+    }
+  });
+}
+/* 한 쪽에 들어가는 카드 수 = 열 수 × 들어가는 줄 수. 카드 높이는 CSS 가 고정하므로
+   그린 카드 하나와 칸 높이를 재면 됩니다. 높이는 offset/client 로만 잽니다 —
+   창이 zoom(90%)으로 그려질 때 getBoundingClientRect 는 줄어든 화면 크기를 돌려줘
+   칸 높이(clientHeight)와 단위가 어긋납니다. */
+function fitOocCards(){
+  if(!oocCardMode()) return;
+  const scroll = document.querySelector('#archiveBody .oocd-scroll');
+  const grid = scroll && scroll.querySelector('.oocd-grid');
+  if(!grid || !grid.querySelector('.oocd-card')) return;
+  const boxH = scroll.clientHeight;
+  if(boxH <= 0) return;
+  const cs = getComputedStyle(grid);
+  const cols = Math.max(1, cs.gridTemplateColumns.split(' ').filter(Boolean).length);
+  /* 간격은 가로세로 모두 12px 로 같게 두고(주인 원칙), 남는 높이는 카드 높이를 조금씩
+     늘려 채웁니다 — 모든 카드가 같은 크기라 '고정'은 그대로입니다. 줄 수는 카드의
+     최소 높이(OOC_CARD_MIN)로 셉니다. 덜 찬 마지막 쪽도 같은 높이라 쪽마다 흔들리지 않습니다. */
+  const gap = OOC_CARD_GAP;
+  const rows = Math.max(1, Math.floor((boxH + gap + 0.5) / (OOC_CARD_MIN + gap)));
+  const h = Math.floor(((boxH - (rows - 1) * gap) / rows) * 10) / 10;
+  const body = document.getElementById('archiveBody');
+  if(body) body.style.setProperty('--oocd-card-h', h + 'px');
+  const fit = cols * rows;
+  if(fit === oocCardsPerPage || oocCardsFitting) return;
+  oocCardsPerPage = fit;
+  oocCardsFitting = true;
+  renderArchive();
+  oocCardsFitting = false;
+}
+var OOC_CARD_MIN = 160, OOC_CARD_GAP = 12;   // var: 이 줄보다 먼저 불려도 TDZ 로 멈추지 않게
 
 function renderArchive(){
   const wrap=document.getElementById('archiveBody');
@@ -12281,8 +12534,11 @@ function renderArchive(){
      아직 못 잰 동안에는 ARC_ROWS_FALLBACK(10줄)로 한 번 그리고, 그 그림을
      재서 곧바로 다시 그립니다.
      (PROMPT 의 숫자는 CSS .arc-nai-grid 의 열 x 행과 반드시 같아야 합니다.) */
+  const cardMode = oocCardMode();
+  paintOocViewToggle();
   const perPage = isGallery
     ? (isMobileWidth() ? 4 : 8)
+    : cardMode ? (oocCardsPerPage || 6)
     : (arcRowsPerPage || ARC_ROWS_FALLBACK);
 
   /* 세부 카테고리(OOC·PROMPT·ETC) 안에서 폴더로 한 번 더 걸러 보여줍니다.
@@ -12354,7 +12610,9 @@ function renderArchive(){
     pag = pagerHtml(totalPages, arcPage);
   }
 
-  if(isGallery){
+  if(cardMode){
+    renderOocCards(wrap, items, pageItems, start, displayNo, allFolder, totalPages, pag);
+  }else if(isGallery){
     const folderBlur = !!(folder && folder.blur);
     let cells='';
     pageItems.forEach((item,i)=>{
@@ -12505,7 +12763,8 @@ function renderArchive(){
   /* 폰의 OOC·ETC 표만 — 다 그린 뒤에 실제 높이를 재서 줄 수를 맞춥니다.
      맨 끝에서 부르는 것이 중요합니다: 안에서 renderArchive 를 다시 부르므로
      중간에서 부르면 이 호출이 새로 그려진 화면에 단추를 한 번 더 묶습니다. */
-  if(!isGallery) fitArchiveRows();
+  if(cardMode) fitOocCards();
+  else if(!isGallery) fitArchiveRows();
 }
 
 
@@ -16823,6 +17082,7 @@ function initResponsiveWatch(){
        OOC·ETC 줄 수는 화면 높이에 맞춰 잰 값이라 다시 재게 지워 둡니다. */
     arcPage = 1;
     arcRowsPerPage = 0;
+    oocCardsPerPage = 0;
     /* LOG 표의 줄 수도 같은 이유로 다시 재게 지웁니다 (위 renderLogList 가
        이미 불렸으므로, 다음에 그릴 때 새로 잽니다) */
     logRowsPerPage = 0;
@@ -16860,7 +17120,7 @@ function initResponsiveWatch(){
   window.addEventListener('resize', ()=>{
     clearTimeout(refitTimer);
     refitTimer = setTimeout(()=>{
-      if(document.getElementById('view-archive')?.classList.contains('active')) fitArchiveRows();
+      if(document.getElementById('view-archive')?.classList.contains('active')){ if(oocCardMode()) fitOocCards(); else fitArchiveRows(); }
       fitLogRows();   // 열려 있는 상세 화면의 LOG 표(폰) — 없으면 그냥 돌아옵니다
     }, 120);
   });

@@ -5540,8 +5540,8 @@
        폴더 탭이 왼쪽에서 남는 폭을 다 쓰고(좌우로 밀어 봅니다) 단추는
        오른쪽에 그대로 두되, 그래도 모자라면 줄을 바꿉니다. */
     .log-pane-toolbar{flex-wrap:wrap;row-gap:8px;}
-    /* 단추 줄(선택·게시글 추가·넓게)이 위, 폴더 탭이 아래 — 주인 요청 */
-    .log-pane-toolbar .log-folder-bar{flex:1 1 100%;order:2;}
+    /* (예전: 단추 줄이 위, 폴더 탭이 아래) */
+    .log-pane-toolbar .log-folder-bar{flex:1 1 100%;order:-1;}   /* 폴더 탭이 위(갤러리의 폴더 줄과 같은 자리), 단추 줄이 아래 — 주인 요청으로 다시 뒤집음 */
     .log-pane-toolbar .log-search{flex:1 1 auto;}
     /* LOG 검색줄은 폰에서 목록 아래로 옮겨집니다(placeLogSearch) — ARCHIVE 의
        #view-archive > .archive-search 와 같은 모양입니다. 분류 목록은 화면 아래라 위로 펼칩니다.
@@ -6477,4 +6477,125 @@ body.dragging-now .pf-loose{display:block;}
     height:calc(var(--panel-h) * var(--ui-scale) + var(--trim-gap) * 2);
     left:calc(50% - (var(--panel-w) * var(--ui-scale) + var(--trim-gap) * 2) / 2);
     top:calc(50% - (var(--panel-h) * var(--ui-scale) + var(--trim-gap) * 2) / 2);}
+}
+
+/* ============================================================
+   OOC 카드 보기 (main.js renderOocCards) — 글자는 모두 --mono
+   ------------------------------------------------------------
+   제목 ··· 번호 / 부제목 / 내용 3줄(하략) / 게시일 ··· (‹ 1/3 ›) 복사.
+   카드 크기는 고정이라 부제목이 없어도 그 줄 자리는 비워 둡니다.
+   한 쪽 장수는 main.js fitOocCards 가 칸 높이를 재서 정합니다.
+   ============================================================ */
+.oocd-scroll{flex:1;min-height:0;overflow:hidden;}
+.oocd-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-content:start;}
+.oocd-card{position:relative;height:150px;box-sizing:border-box;display:flex;flex-direction:column;
+  padding:12px 14px 10px;border:1px solid var(--border);background:var(--bg);cursor:pointer;
+  font-family:var(--mono);color:var(--text);overflow:hidden;
+  transition:border-color .16s ease,box-shadow .16s ease;}
+@media (hover:hover){
+  .oocd-card:hover{border-color:var(--accent);box-shadow:0 5px 12px rgba(0,0,0,.16);}
+}
+.oocd-card.selected{background:var(--accent-soft);}
+.oocd-hd{display:flex;align-items:baseline;gap:10px;min-width:0;}
+.oocd-t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-size:13px;line-height:1.35;font-variation-settings:'wght' 800;font-weight:800;}
+.oocd-no{flex:none;font-size:9px;letter-spacing:.06em;color:var(--text-muted);
+  font-variation-settings:'wght' 700;font-weight:700;}
+.oocd-hd .gallery-check{position:static;flex:none;align-self:center;}
+.oocd-sub{height:15px;margin-top:1px;font-size:10.5px;line-height:15px;color:var(--text-muted);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.oocd-body{margin-top:8px;font-size:11.5px;line-height:1.55;max-height:calc(11.5px * 1.55 * 3);
+  white-space:pre-line;word-break:break-word;overflow:hidden;
+  display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;}
+.oocd-bt{margin-right:6px;font-variation-settings:'wght' 800;font-weight:800;}
+.oocd-card.locked .oocd-body{visibility:hidden;}
+.oocd-ft{margin-top:auto;display:flex;align-items:center;gap:10px;min-height:22px;}
+.oocd-date{flex:1;font-size:10px;color:var(--text-muted);letter-spacing:.02em;}
+.oocd-pg{display:inline-flex;align-items:center;gap:2px;font-size:10px;color:var(--text-muted);}
+.oocd-pn{min-width:30px;text-align:center;}
+.oocd-pbtn{width:20px;height:22px;padding:0 0 2px;border:none;background:none;cursor:pointer;
+  color:var(--text-muted);font-size:14px;line-height:1;font-family:system-ui,'Segoe UI Symbol',sans-serif;
+  transition:color .15s ease;}
+.oocd-pbtn:hover{color:var(--accent);}
+/* 복사 — 글 안의 복사 칸 단추(.cb-copy)와 같은 모양(COPY / DONE / FAIL + 아이콘).
+   .cb-copy 를 그대로 쓰지 않는 까닭: 그 단추의 클릭은 문서 전체에서 가로채
+   '감싼 복사 칸'의 글을 복사하는데, 카드에는 그 칸이 없습니다. */
+.oocd-copy{flex:none;display:inline-flex;align-items:center;gap:5px;padding:5px 10px;
+  border:1px solid var(--rule-soft);border-radius:0;background:var(--bg);color:var(--text-muted);
+  font-family:var(--mono);font-size:0;letter-spacing:.06em;line-height:1;cursor:pointer;
+  transition:background .16s ease,color .16s ease,border-color .16s ease;}
+.oocd-copy::before{content:'COPY';font-size:10px;}
+.oocd-copy::after{content:'';flex:none;width:11px;height:11px;background:currentColor;
+  -webkit-mask:var(--cb-ico) center/contain no-repeat;mask:var(--cb-ico) center/contain no-repeat;
+  --cb-ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linejoin='round'%3E%3Crect x='5.5' y='5.5' width='8' height='8' rx='1'/%3E%3Cpath d='M10.5 5.5V3.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2'/%3E%3C/svg%3E");}
+.oocd-copy:hover{background:var(--text);border-color:var(--text);color:#fff;}
+.oocd-copy.done,.oocd-copy.done:hover{background:var(--accent);border-color:var(--accent);color:#fff;}
+.oocd-copy.done::before{content:'DONE';}
+.oocd-copy.done::after{--cb-ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 8.5l3.2 3.2L13 4.8'/%3E%3C/svg%3E");}
+.oocd-copy.fail::before{content:'FAIL';}
+.drag-ghost.oocd-card{opacity:.7;}
+/* 보기 전환 단추 — 카드(네모 넷) / 줄 목록. 고른 쪽만 진하게 */
+.ooc-view-toggle{display:inline-flex;align-items:center;gap:2px;flex:none;}
+.ooc-view-toggle button{width:26px;height:26px;padding:0;border:none;background:none;cursor:pointer;
+  display:inline-flex;align-items:center;justify-content:center;color:var(--rule-soft);transition:color .18s ease;}
+.ooc-view-toggle button:hover{color:var(--accent);}
+.ooc-view-toggle button.on{color:var(--text);}
+.ooc-view-toggle svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;}
+.ooc-view-toggle svg circle{fill:currentColor;stroke:none;}
+@media (max-width:768px){
+  .oocd-grid{grid-template-columns:minmax(0,1fr);gap:10px;}
+  .oocd-card{height:140px;}
+  .ooc-view-toggle button{width:32px;height:32px;}
+}
+/* 카드 높이 150 → 124: 내용은 2줄까지. 이 크기면 90% 창(1536×730)에서도 세 줄(6장)이
+   들어갑니다. 남는 높이는 main.js fitOocCards 가 줄 사이(--oocd-gap)로 나눠, 표처럼
+   목록 칸을 위아래로 채웁니다. */
+.oocd-card{height:124px;}
+.oocd-body{max-height:calc(11.5px * 1.55 * 2);-webkit-line-clamp:2;}
+.oocd-grid{row-gap:var(--oocd-gap, 12px);}
+@media (max-width:768px){ .oocd-card{height:124px;} }
+/* 카드 높이는 fitOocCards 가 칸을 채우도록 정합니다(--oocd-card-h, 최소 124px).
+   줄 사이는 칸 사이와 같은 12px. */
+.oocd-card,.oocd-grid .oocd-card{height:var(--oocd-card-h, 124px);}
+.oocd-grid{row-gap:12px;}
+/* ---- OOC 카드 다듬기(주인 요청) ----
+   · 테두리는 PROMPT 칸과 같은 --rule-soft(#c9c7c4) — 검은 선이 튀었습니다. 올리면 여전히 주황.
+   · 위아래 안쪽 여백 12/10 → 15/13, 부제목과 내용 사이 8 → 12.
+   · 내용의 줄바꿈은 카드에서 빼고 이어서 보여줍니다(LOG 카드처럼). 복사 칸 제목이 있으면
+     제목만 한 줄로 따로 서고, 내용이 그 아래에서 이어집니다. 내용 칸은 제목 포함 2줄.
+   카드가 커진 만큼 줄 수를 세는 최소 높이도 main.js OOC_CARD_MIN 에서 함께 올렸습니다. */
+.oocd-card{border-color:var(--rule-soft);padding:15px 14px 13px;}
+.oocd-body{margin-top:12px;white-space:normal;}
+.oocd-bt{display:block;margin-right:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+/* 내용과 아래 줄 사이가 2px 밖에 안 남아, 아래 줄을 22 → 20px 로 낮추고 복사 단추도 맞춥니다 */
+.oocd-ft{min-height:20px;}
+.oocd-copy{padding:4px 9px;}
+.oocd-pbtn{height:20px;}
+/* ---- OOC 카드: 내용 3줄 + 넉넉한 간격(주인 결정) ----
+   최소 높이를 160px 로 올려(main.js OOC_CARD_MIN) 카드가 커지고, 남는 높이는 줄 사이의
+   빈 칸 셋(.oocd-sp)이 나눠 갖습니다. 제목↔부제목은 붙어 있어야 읽히므로 몫을 작게(.5),
+   부제목↔내용과 내용↔아래 줄은 같은 몫(1)으로. 각 칸에는 최소 높이가 있어 어떤 화면에서도
+   그 아래로는 줄지 않습니다. margin 은 모두 빈 칸으로 옮겼습니다. */
+.oocd-sub{margin-top:0;}
+.oocd-body{margin-top:0;max-height:calc(11.5px * 1.55 * 3);-webkit-line-clamp:3;flex:none;}
+.oocd-ft{margin-top:0;flex:none;}
+.oocd-sp{display:block;flex:1 1 0;}
+.oocd-sp1{flex-grow:.5;min-height:4px;}
+.oocd-sp2{min-height:10px;}
+.oocd-sp3{min-height:10px;}
+/* 부제목 없는 카드 — 부제목 줄과 그 위 빈 칸을 접고 내용을 4줄까지(주인 요청).
+   부제목 줄(15px + 위 칸)이 빠진 자리를 내용 한 줄(17.8px)이 채우므로 카드 높이는 같습니다. */
+.oocd-card.no-sub .oocd-sub,.oocd-card.no-sub .oocd-sp1{display:none;}
+.oocd-card.no-sub .oocd-body{max-height:calc(11.5px * 1.55 * 4);-webkit-line-clamp:4;}
+/* 제목 ↔ 부제목 간격을 예전의 2/3 로(몫 .5 → .33, 최소 4 → 2.7px) */
+.oocd-sp1{flex-grow:.333;min-height:2.7px;}
+/* 제목 줄(제목 · 번호)만 1px 아래로 — 나머지 줄은 그대로 두려고 자리 이동(top)으로 합니다 */
+.oocd-hd{position:relative;top:1px;}
+/* 부제목 줄만 1px 위로(주인 요청) — 다른 줄은 그대로 */
+.oocd-sub{position:relative;top:-2px;}   /* 제목과 함께 맞춘 자리(주인 요청) */
+/* 폰: LOG 폴더 탭을 갤러리 폴더 탭과 같은 높이로(장 위에서 글자 29.5px) — 폴더 줄이 위로
+   올라오며 1px(보기 모드 1.5px) 높았습니다. */
+@media (max-width:768px){
+  .log-pane-toolbar .log-folder-bar{margin-top:1px;}
+  body:not(.logged-in) .log-pane-toolbar .log-folder-bar{margin-top:1.5px;}
 }
