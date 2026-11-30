@@ -10818,6 +10818,7 @@ function arcEditSnapshot(){
   return JSON.stringify([
     document.getElementById('arcTitleInput').value,
     document.getElementById('arcSubtitleInput').value,
+    tagsText(parseTagInput(document.getElementById('arcTagsInput').value)),
     document.getElementById('arcCategoryInput').value,
     document.getElementById('arcFolderInput').value,
     editorHtml('arcContentEditor'),
@@ -11017,6 +11018,7 @@ async function enterArcEdit(existingItem){
   /* 부제목은 없어도 되는 칸입니다. 예전에 쓴 글에는 이 값 자체가 없으므로
      항상 || '' 로 받습니다. */
   document.getElementById('arcSubtitleInput').value = (existingItem && existingItem.subtitle) || '';
+  document.getElementById('arcTagsInput').value = existingItem ? tagsText(existingItem.tags) : '';
   const editorEl = document.getElementById('arcContentEditor');
   editorEl.innerHTML = '';
   arcAttachments = [];
@@ -11057,6 +11059,7 @@ function openArcWrite(cat){
   document.getElementById('arcViewTitle').innerText = '';
   document.getElementById('arcViewSub').innerText = '';
   document.getElementById('arcViewDate').innerText = '';
+  document.getElementById('arcViewTags').innerHTML = '';
   document.getElementById('arcViewContent').innerHTML = '';
   document.getElementById('arcViewAttachSection').style.display = 'none';
   enterArcEdit(null);
@@ -11661,6 +11664,8 @@ bindOnce(document.getElementById('saveArcBtn'), async ()=>{
   const category=document.getElementById('arcCategoryInput').value;
   const content=arcEditorHtml();
   if(!title){ alert('제목을 입력해주세요.'); return; }
+  const tags = parseTagInput(document.getElementById('arcTagsInput').value);
+  if(tags.length > ARC_TAG_MAX){ alert('태그는 ' + ARC_TAG_MAX + '개까지 달 수 있어요.'); return; }
   /* 폴더는 위 고르개에서 고른 그대로입니다. 고르개가 없거나(옛 화면) 그 사이에
      폴더가 지워졌으면, 예전처럼 지금 보고 있는 폴더 → 그 카테고리의 첫 폴더
      순으로 물러납니다. */
@@ -11673,13 +11678,16 @@ bindOnce(document.getElementById('saveArcBtn'), async ()=>{
     const item = state.archive.find(x=>x.id===editingArcId);
     if(item){
       item.title=title; item.subtitle=subtitle; item.category=category; item.content=content; item.files=arcAttachments.slice();
+      if(tags.length) item.tags = tags; else delete item.tags;
       /* 고르개로 고른 폴더를 그대로 씁니다 — 고치면서 폴더를 옮길 수 있습니다.
          (예전에는 폴더가 비어 있을 때만 채워 넣어, 글을 고쳐도 옮길 수 없었습니다.) */
       item.folderId = folderId;
     }
   }else{
     state.archiveSeqCounter = (state.archiveSeqCounter||0) + 1;
-    state.archive.push({ id:Date.now(), seq:state.archiveSeqCounter, category, title, subtitle, content, date:nowStamp(), files:arcAttachments.slice(), pinned:false, folderId });
+    const fresh = { id:Date.now(), seq:state.archiveSeqCounter, category, title, subtitle, content, date:nowStamp(), files:arcAttachments.slice(), pinned:false, folderId };
+    if(tags.length) fresh.tags = tags;
+    state.archive.push(fresh);
     await storageSet('archiveSeqCounter', state.archiveSeqCounter);
   }
   await storageSet('archive', state.archive);
@@ -11813,6 +11821,11 @@ function openArcView(item){
   const dot = document.getElementById('arcViewMetaDot');
   if(dot) dot.style.display = subTx ? '' : 'none';
   document.getElementById('arcViewDate').innerText=item.date||'';
+  const tagEl = document.getElementById('arcViewTags');
+  if(tagEl){
+    tagEl.innerHTML = normTags(item.tags).map(t=>`<button type="button" class="arcd-tag" data-tag="${escapeHtml(t)}" title="이 태그로 찾기">#${escapeHtml(t)}</button>`).join('');
+    tagEl.onclick = (e)=>{ const b = e.target.closest('.arcd-tag'); if(b) searchArcTag(b.dataset.tag, item.category || 'ooc'); };
+  }
   const viewEl = document.getElementById('arcViewContent');
   const paintBody = ()=>{ viewEl.innerHTML = imgUrl(item.content); decorateContent(viewEl); };
   paintBody();
@@ -11850,14 +11863,44 @@ const ARCHIVE_CAT_LABEL = { ooc:'OOC', nai:'PROMPT', etc:'ETC', review:'REVIEW' 
 let arcSearchTerm = '';
 let arcSearchField = 'title';
 let arcSearchDate = '';
+/* ---- 태그 ----
+   ARCHIVE 글 하나에 최대 세 개. 저장은 '#' 없이 글자만(item.tags = ['로맨스', …]),
+   보일 때만 '#' 을 붙입니다. 예전 글에는 이 값이 없으므로 항상 normTags 로 받습니다. */
+var ARC_TAG_MAX = 3;
+function normTags(v){
+  const out = [], seen = new Set();
+  (Array.isArray(v) ? v : []).forEach(t=>{
+    const s = String(t == null ? '' : t).replace(/^#+/, '').trim();
+    const k = s.toLowerCase();
+    if(s && !seen.has(k)){ seen.add(k); out.push(s); }
+  });
+  return out;
+}
+function parseTagInput(s){ return normTags(String(s || '').split(/[\s,]+/)); }
+function tagsText(tags){ return normTags(tags).map(t=>'#' + t).join(' '); }
+/* 검색어가 '#' 으로 시작하면 분류 고르개와 상관없이 태그로 찾습니다.
+   '#로맨스 #질투' 처럼 여럿이면 모두 가진 글만 남깁니다. */
+function arcTagQuery(){
+  const raw = arcSearchTerm.trim();
+  if(!raw) return null;
+  if(raw.startsWith('#')) return raw.split(/\s+/).map(s=>s.replace(/^#+/, '').toLowerCase()).filter(Boolean);
+  if(arcSearchField === 'tag') return [raw.replace(/^#+/, '').toLowerCase()];
+  return null;
+}
 function filterArchiveItems(items){
   /* 편집 모드에서도 거릅니다 — 검색줄이 두 모드에 다 나옵니다(주인 요청). */
   const q = arcSearchTerm.trim().toLowerCase();
   const day = arcSearchDate;
   if(!q && !day) return items;
+  const tagQ = arcTagQuery();
   return items.filter(item=>{
     if(day && dateKeyOf(item) !== day) return false;
     if(!q) return true;
+    if(tagQ){
+      if(!tagQ.length) return true;
+      const tg = normTags(item.tags).map(t=>t.toLowerCase());
+      return tagQ.every(w=>tg.some(t=>t.includes(w)));
+    }
     if(arcSearchField==='title') return (item.title||'').toLowerCase().includes(q);
     return htmlToPlainText(item.content||'').toLowerCase().includes(q);
   });
@@ -11877,7 +11920,64 @@ function filterArchiveItems(items){
     if(dateEl){ dateEl.value=''; arcSearchDate=''; }
     rerender();
   });
+  /* 태그 말풍선 — 지금 분류의 글에 달린 태그를 많이 쓴 순으로 모읍니다.
+     방문자에게는 잠긴 폴더의 글은 세지 않습니다(태그로 비밀 글의 내용이 새지 않게). */
+  const tagBtn = document.getElementById('arcTagBtn');
+  const pop = document.getElementById('arcTagPop');
+  if(!tagBtn || !pop) return;
+  const close = ()=>{ pop.classList.remove('open'); tagBtn.classList.remove('on'); };
+  const paint = ()=>{
+    const cat = currentArchiveCategory;
+    const count = new Map(), name = new Map();
+    state.archive.forEach(item=>{
+      if((item.category || 'ooc') !== cat) return;
+      if(!isLoggedIn && arcLockedFolderOf(item)) return;
+      normTags(item.tags).forEach(t=>{
+        const k = t.toLowerCase();
+        count.set(k, (count.get(k) || 0) + 1);
+        if(!name.has(k)) name.set(k, t);
+      });
+    });
+    const keys = [...count.keys()].sort((a,b)=> (count.get(b) - count.get(a)) || a.localeCompare(b, 'ko'));
+    const cur = arcTagQuery() || [];
+    /* 목록은 안쪽 칸이 스크롤합니다 — 말풍선 자체가 스크롤 상자면 꼬리(::before)가 잘립니다 */
+    pop.innerHTML = '<div class="sf-tag-list">' + (keys.length
+      ? keys.map(k=>`<button type="button" class="sf-tag${cur.includes(k)?' on':''}" data-tag="${escapeHtml(name.get(k))}">#${escapeHtml(name.get(k))}</button>`).join('')
+      : '<div class="sf-tag-empty">아직 태그가 없어요</div>') + '</div>';
+  };
+  tagBtn.addEventListener('click', (e)=>{
+    e.stopPropagation();
+    if(pop.classList.contains('open')){ close(); return; }
+    paint();
+    pop.classList.add('open'); tagBtn.classList.add('on');
+  });
+  pop.addEventListener('click', (e)=>{
+    const b = e.target.closest('.sf-tag');
+    if(!b) return;
+    const t = '#' + b.dataset.tag;
+    /* 같은 태그를 다시 누르면 검색을 풉니다 */
+    const same = arcSearchTerm.trim().toLowerCase() === t.toLowerCase();
+    input.value = same ? '' : t;
+    arcSearchTerm = input.value;
+    close();
+    rerender();
+  });
+  document.addEventListener('click', (e)=>{
+    if(!pop.classList.contains('open')) return;
+    if(e.target.closest('#arcTagPop') || e.target.closest('#arcTagBtn')) return;
+    close();
+  });
+  document.addEventListener('keydown', (e)=>{ if(e.key === 'Escape' && pop.classList.contains('open')) close(); });
 })();
+/* 글 화면의 태그를 누르면 — 그 글의 분류 목록으로 돌아가 그 태그로 검색합니다 */
+function searchArcTag(tag, cat){
+  if(cat && cat !== currentArchiveCategory) setArchiveCategory(cat);
+  const inp = document.getElementById('arcSearchInput');
+  arcSearchTerm = '#' + tag;
+  if(inp) inp.value = arcSearchTerm;
+  arcListPage = 1;
+  requestLeaveDetail();
+}
 
 /* ---- 검색 분류 고르개 ----
    브라우저가 그리는 <select> 의 **펼쳐진 목록**은 CSS 로 손댈 수 없습니다.
@@ -12384,6 +12484,7 @@ function renderOocCards(wrap, items, pageItems, start, displayNo, allFolder, tot
       + `<div class="oocd-body">${lockedF ? '' : (seg.title ? `<b class="oocd-bt">${escapeHtml(seg.title)}</b>` : '') + escapeHtml(oocPreview(seg.text))}</div>`
       + `<i class="oocd-sp oocd-sp3"></i>`
       + `<div class="oocd-ft"><span class="oocd-date">${escapeHtml(item.date || '')}</span>`
+      + `<span class="oocd-tags">${lockedF ? '' : escapeHtml(tagsText(item.tags))}</span>`
       + (segs.length > 1 ? `<span class="oocd-pg"><button type="button" class="oocd-pbtn" data-d="-1" aria-label="이전">‹</button><span class="oocd-pn">${k+1} / ${segs.length}</span><button type="button" class="oocd-pbtn" data-d="1" aria-label="다음">›</button></span>` : '')
       + (lockedF ? '' : `<button type="button" class="oocd-copy" title="복사"></button>`)
       + `</div></article>`;
@@ -12635,6 +12736,7 @@ function renderArchive(){
           ${lockedF?'' :`<div class="arc-nai-no">${displayNo.get(item)||''}</div>
           <div class="arc-nai-title">${escapeHtml(item.title)}</div>
           ${(item.subtitle||'').trim()?`<div class="arc-nai-sub">${escapeHtml(item.subtitle)}</div>`:''}
+          ${normTags(item.tags).length?`<div class="arc-nai-tags">${escapeHtml(tagsText(item.tags))}</div>`:''}
           ${item.date?`<div class="arc-nai-date">${escapeHtml(item.date)}</div>`:''}`}
         </div></div>
       </div>`;

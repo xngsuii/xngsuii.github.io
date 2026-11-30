@@ -6599,3 +6599,93 @@ body.dragging-now .pf-loose{display:block;}
   .log-pane-toolbar .log-folder-bar{margin-top:1px;}
   body:not(.logged-in) .log-pane-toolbar .log-folder-bar{margin-top:1.5px;}
 }
+
+/* ---- DIALOGUE 오른쪽 말풍선 (2026-11-30) ----
+   예전엔 바탕이 --page-bg(빨강)라 흰 글씨였는데, 바탕이 흰색으로 바뀐 뒤 글씨가
+   보이지 않게 됐습니다(주인 지적). 왼쪽과 구분되도록 한 단계 짙은 바탕에 보통 글씨. */
+.msg-row.persona .msg-bubble{background:var(--surface-2);color:var(--text);}
+body.logged-in .msg-row.persona .msg-text:empty:before{color:var(--text-muted);}
+
+/* ---- ARCHIVE 태그 (2026-11-30) ----
+   글 하나에 최대 3개(item.tags). 글 화면은 부제목 줄 아래, PROMPT 는 썸네일 부제목
+   아래, OOC 카드는 날짜 오른쪽. 검색줄 오른쪽 # 단추가 태그 모음 말풍선을 엽니다. */
+.arcd-tags{display:flex;flex-wrap:wrap;gap:0 9px;margin-top:4px;line-height:1.35;}
+.arcd-tags:empty{display:none;}
+.arcd-tag{border:0;background:transparent;padding:0;font-family:var(--mono);font-size:11px;
+  font-variation-settings:'wght' 400;color:var(--text-muted);cursor:pointer;
+  transition:color .16s ease;}
+.arcd-tag:hover{color:var(--accent);}
+.arcd-editing .arcd-tags{display:none !important;}
+.arc-detail-bar:has(#arcViewTags:not(:empty)){height:auto;min-height:66px;padding-bottom:12px;}
+.arcd-tag-input{display:none;font-family:var(--mono);font-size:11px;font-weight:400;line-height:1.35;
+  color:var(--text-muted);width:100%;border:0;outline:none;background:transparent;padding:0;margin:4px 0 0;}
+.arcd-tag-input::placeholder{color:var(--rule-soft);}
+body.logged-in .arcd-tag-input{border:0;padding:0;}
+.arcd-editing .arcd-tag-input{display:block;}
+.arcd-editing .arc-detail-bar{height:auto;min-height:66px;padding-bottom:12px;}
+
+.arc-nai-tags{color:rgba(255,255,255,.72);font-size:10px;font-weight:400;line-height:1.35;margin-top:3px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.arc-nai-overlay-static .arc-nai-tags{color:var(--text-muted);}
+
+.oocd-date{flex:none;}
+.oocd-tags{flex:1;min-width:0;font-size:10px;color:var(--text-muted);white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis;}
+
+.archive-search{position:relative;}
+.archive-search .sf-tag-btn{flex:none;width:22px;padding:0;border:0;background:transparent;
+  font-family:var(--mono);font-size:13px;color:var(--text-muted);cursor:pointer;
+  font-variation-settings:'wght' 500;transition:color .16s ease, font-variation-settings .16s ease;}
+.archive-search .sf-tag-btn:hover,
+.archive-search .sf-tag-btn.on{color:var(--accent);font-variation-settings:'wght' 800;}
+.archive-search .sf-tag-pop{display:none;position:absolute;top:calc(100% + 10px);right:-6px;
+  height:auto;margin:0;width:260px;box-sizing:border-box;padding:0;
+  background:var(--bg);border:1px solid #4d4d4d;border-radius:0;
+  box-shadow:0 6px 18px rgba(0,0,0,.08);z-index:40;}
+.archive-search .sf-tag-pop.open{display:block;}
+.archive-search .sf-tag-list{display:flex;flex-wrap:wrap;gap:9px 14px;align-content:flex-start;
+  max-height:230px;overflow-y:auto;padding:14px 16px;box-sizing:border-box;}
+/* 말풍선 꼬리 — # 단추 한가운데를 가리킵니다(단추 폭 22 → 가운데 11, 말풍선이 6px 더 나가 있어 17).
+   45° 돌린 네모의 위·왼쪽 두 변만 선을 그어 뾰족한 끝을 만들고, 바탕색으로 상자의 선을 덮습니다. */
+.archive-search .sf-tag-pop::before{content:'';position:absolute;top:-5px;right:12.5px;
+  width:8px;height:8px;background:var(--bg);border-top:1px solid #4d4d4d;border-left:1px solid #4d4d4d;
+  transform:rotate(45deg);}
+.archive-search .sf-tag-pop .sf-tag{height:auto;margin:0;padding:0;border:0;background:transparent;
+  font-family:var(--mono);font-size:12px;line-height:1.4;color:var(--text-muted);cursor:pointer;
+  font-variation-settings:'wght' 400;transition:color .16s ease, font-variation-settings .16s ease;}
+.archive-search .sf-tag-pop .sf-tag:hover,
+.archive-search .sf-tag-pop .sf-tag.on{color:var(--accent);font-variation-settings:'wght' 800;}
+.archive-search .sf-tag-empty{font-size:11.5px;color:var(--text-muted);}
+@media (max-width:768px){
+  .archive-search .sf-tag-pop{top:auto;bottom:calc(100% + 10px);right:0;width:min(260px, calc(100vw - 28px));}
+  /* 폰은 위로 열리므로 꼬리도 아래를 가리킵니다 */
+  .archive-search .sf-tag-pop::before{top:auto;bottom:-5px;right:6.5px;transform:rotate(225deg);}
+}
+
+/* ---- LOG 넓게 보기: ← 를 아래 목록의 왼쪽 선에 맞춥니다 (2026-11-30) ----
+   얇은 줄이 되면 사진이 비워져 ← 가 흰 바탕에 홀로 서는데, 머리글의 14px 안쪽 여백
+   때문에 아래 폴더 탭·카드보다 16px 안쪽에 떠 보였습니다(주인 지적). 여백을 줄이면
+   ← 가 위로도 움직이므로(위 .log-wide 주석) 옆으로만 옮깁니다. 배너가 줄어드는 것과
+   같은 박자로 미끄러집니다. */
+/* 순서(주인 지정): 켤 때는 배너가 얇은 줄로 다 줄어든 **뒤에** 옮겨 가고, 그다음 사진·제목이
+   사라집니다 — 그래서 .3s 뒤에 출발합니다(줄어듦 .34s, 사라짐은 .3s 부터).
+   끌 때는 거꾸로 맨 먼저 제자리로 돌아온 뒤 배너가 넓어집니다. 장을 옮기며 풀릴 때
+   (.banner-quick)는 기다리지 않습니다. */
+.dt-back{transition:color .16s ease, transform .26s cubic-bezier(.4,0,.2,1);transition-delay:0s;}
+.detail-view.log-wide .dt-back{transform:translateX(-16px);transition-delay:0s, .3s;}
+.detail-view.banner-quick .dt-back{transition-delay:0s;}
+
+
+/* ---- 사이드바 아래 끝 = 아래 낫표의 가로선 (2026-11-30, 다시) ----
+   주인 뜻은 '낫표와 같은 간격'이 아니라 **사이드바가 끝나는 선이 낫표의 가로선과 겹치는 것**
+   이었습니다. 낫표는 창 밖 --trim-gap(18px, 화면 단위) 아래에 있으므로, 사이드바를 그만큼
+   창 아래로 내밀고(창 안 단위라 배율로 나눕니다) 아래 여백은 0 으로 둡니다. 창과 그 안의
+   껍데기는 overflow:hidden 이라 내민 만큼 잘렸으므로 PC 에서는 자르지 않게(visible) 풉니다.
+   처음엔 overflow:clip + overflow-clip-margin 으로 테만 넓혔는데, Chrome 이 그 값에 var() 가
+   들어가면 0 으로 읽어 MENU 줄이 통째로 잘려 안 보였습니다(주인 지적). 창 안에서 움직이는
+   것들은 .main(overflow:auto)과 사이드바 자신이 자르므로 창이 자를 일은 없습니다.
+   위쪽 메뉴는 그대로이고 위젯 묶음(margin-top:auto)만 내려갑니다. */
+@media (min-width:1101px){
+  .app-window,.app-shell{overflow:visible;}
+  .sidebar{padding-bottom:0;margin-bottom:calc(var(--trim-gap) / var(--ui-scale) * -1);}
+}
