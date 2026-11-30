@@ -11019,6 +11019,7 @@ async function enterArcEdit(existingItem){
      항상 || '' 로 받습니다. */
   document.getElementById('arcSubtitleInput').value = (existingItem && existingItem.subtitle) || '';
   document.getElementById('arcTagsInput').value = existingItem ? tagsText(existingItem.tags) : '';
+  if(arcTagBoxPaint) arcTagBoxPaint();
   const editorEl = document.getElementById('arcContentEditor');
   editorEl.innerHTML = '';
   arcAttachments = [];
@@ -11664,6 +11665,7 @@ bindOnce(document.getElementById('saveArcBtn'), async ()=>{
   const category=document.getElementById('arcCategoryInput').value;
   const content=arcEditorHtml();
   if(!title){ alert('제목을 입력해주세요.'); return; }
+  if(arcTagFlush) arcTagFlush();   // 칸에 써 두고 Enter 를 안 누른 태그도 넣습니다
   const tags = parseTagInput(document.getElementById('arcTagsInput').value);
   if(tags.length > ARC_TAG_MAX){ alert('태그는 ' + ARC_TAG_MAX + '개까지 달 수 있어요.'); return; }
   /* 폴더는 위 고르개에서 고른 그대로입니다. 고르개가 없거나(옛 화면) 그 사이에
@@ -11864,9 +11866,26 @@ let arcSearchTerm = '';
 let arcSearchField = 'title';
 let arcSearchDate = '';
 /* ---- 태그 ----
-   ARCHIVE 글 하나에 최대 세 개. 저장은 '#' 없이 글자만(item.tags = ['로맨스', …]),
+   ARCHIVE 글 하나에 최대 네 개(처음엔 세 개였다가 주인 요청으로 늘림). 저장은 '#' 없이 글자만(item.tags = ['로맨스', …]),
    보일 때만 '#' 을 붙입니다. 예전 글에는 이 값이 없으므로 항상 normTags 로 받습니다. */
-var ARC_TAG_MAX = 3;
+var ARC_TAG_MAX = 4;
+var arcTagBoxPaint = null, arcTagFlush = null;   // initArcTagBox 가 채웁니다
+/* 한 분류에서 쓰인 태그를 많이 쓴 순으로 — 검색 말풍선과 글쓰기 칸의 목록이 함께 씁니다.
+   방문자에게는 잠긴 폴더의 글을 세지 않습니다. */
+function arcTagCounts(cat){
+  const count = new Map(), name = new Map();
+  state.archive.forEach(item=>{
+    if((item.category || 'ooc') !== cat) return;
+    if(!isLoggedIn && arcLockedFolderOf(item)) return;
+    normTags(item.tags).forEach(t=>{
+      const k = t.toLowerCase();
+      count.set(k, (count.get(k) || 0) + 1);
+      if(!name.has(k)) name.set(k, t);
+    });
+  });
+  return [...count.keys()].sort((a,b)=> (count.get(b) - count.get(a)) || a.localeCompare(b, 'ko'))
+    .map(k=>({ name:name.get(k), n:count.get(k) }));
+}
 function normTags(v){
   const out = [], seen = new Set();
   (Array.isArray(v) ? v : []).forEach(t=>{
@@ -11878,6 +11897,10 @@ function normTags(v){
 }
 function parseTagInput(s){ return normTags(String(s || '').split(/[\s,]+/)); }
 function tagsText(tags){ return normTags(tags).map(t=>'#' + t).join(' '); }
+/* 목록(PROMPT 칸·OOC 카드)에 거는 태그 — 하나씩 눌리도록 따로 감쌉니다 */
+function tagLinksHtml(tags){
+  return normTags(tags).map(t=>`<span class="arc-tag-link" data-tag="${escapeHtml(t)}">#${escapeHtml(t)}</span>`).join(' ');
+}
 /* 검색어가 '#' 으로 시작하면 분류 고르개와 상관없이 태그로 찾습니다.
    '#로맨스 #질투' 처럼 여럿이면 모두 가진 글만 남깁니다. */
 function arcTagQuery(){
@@ -11926,23 +11949,42 @@ function filterArchiveItems(items){
   const pop = document.getElementById('arcTagPop');
   if(!tagBtn || !pop) return;
   const close = ()=>{ pop.classList.remove('open'); tagBtn.classList.remove('on'); };
+  /* 말풍선은 상자와 꼬리를 **한 줄의 SVG 경로**로 그립니다. 상자 선(CSS border)에 꼬리를
+     따로 붙이면 배율(125% 등)에 따라 두 도형의 이음매가 반 픽셀씩 어긋나 틈이 보였습니다
+     (주인 지적). 경로 하나면 이음매가 없습니다. 크기는 열 때마다 재서 그리므로 태그가 많아
+     세로로 늘어나도 그대로 따라갑니다. 꼬리 끝은 # 단추의 실제 가운데를 재서 맞춥니다.
+     폰에서는 위로 열리므로 꼬리가 아래쪽에 붙습니다. */
+  const TAIL_W = 7, TAIL_H = 7;   // 꼬리 밑변의 절반, 높이
+  const drawShape = ()=>{
+    const svg = pop.querySelector('.sf-tag-shape');
+    if(!svg || !pop.classList.contains('open')) return;
+    const z0 = uiScale(), r0 = pop.getBoundingClientRect();
+    const w = r0.width / z0, h = r0.height / z0;   // offsetHeight 는 정수로 잘려 아랫선이 어긋납니다
+    const z = uiScale();
+    const pr = pop.getBoundingClientRect(), br = tagBtn.getBoundingClientRect();
+    let cx = ((br.left + br.right) / 2 - pr.left) / z;
+    cx = Math.max(TAIL_W + 2, Math.min(w - TAIL_W - 2, cx));
+    /* 꼬리 방향은 실제 자리로 정합니다 — 말풍선이 단추보다 위에 있으면(폰) 꼬리는 아래로.
+       화면 폭으로 짐작하지 않으므로, 어느 기기에서든 단추 쪽을 가리킵니다. */
+    const up = pr.top + pr.height / 2 < (br.top + br.bottom) / 2;
+    const L = .5, R = w - .5, T = .5, B = h - .5;
+    const d = up
+      ? `M${L} ${T} H${R} V${B} H${cx + TAIL_W} L${cx} ${B + TAIL_H} L${cx - TAIL_W} ${B} H${L} Z`
+      : `M${L} ${T} H${cx - TAIL_W} L${cx} ${T - TAIL_H} L${cx + TAIL_W} ${T} H${R} V${B} H${L} Z`;
+    svg.setAttribute('width', w); svg.setAttribute('height', h);
+    svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    svg.querySelector('path').setAttribute('d', d);
+  };
   const paint = ()=>{
-    const cat = currentArchiveCategory;
-    const count = new Map(), name = new Map();
-    state.archive.forEach(item=>{
-      if((item.category || 'ooc') !== cat) return;
-      if(!isLoggedIn && arcLockedFolderOf(item)) return;
-      normTags(item.tags).forEach(t=>{
-        const k = t.toLowerCase();
-        count.set(k, (count.get(k) || 0) + 1);
-        if(!name.has(k)) name.set(k, t);
-      });
-    });
-    const keys = [...count.keys()].sort((a,b)=> (count.get(b) - count.get(a)) || a.localeCompare(b, 'ko'));
+    const list = arcTagCounts(currentArchiveCategory);
     const cur = arcTagQuery() || [];
-    /* 목록은 안쪽 칸이 스크롤합니다 — 말풍선 자체가 스크롤 상자면 꼬리(::before)가 잘립니다 */
-    pop.innerHTML = '<div class="sf-tag-list">' + (keys.length
-      ? keys.map(k=>`<button type="button" class="sf-tag${cur.includes(k)?' on':''}" data-tag="${escapeHtml(name.get(k))}">#${escapeHtml(name.get(k))}</button>`).join('')
+    /* 목록은 안쪽 칸이 스크롤합니다 — 말풍선 자체가 스크롤 상자면 꼬리가 잘립니다.
+       꼬리는 SVG 입니다: 바탕색으로 칠한 삼각형이 상자의 윗선을 1px 넘게 덮고, 두 빗변만
+       선을 긋습니다. 예전의 45° 돌린 네모는 90% 배율에서 반 픽셀 자리에 놓여 상자 선과
+       꼬리 사이에 틈이 보였습니다(주인 지적). */
+    pop.innerHTML = '<svg class="sf-tag-shape" aria-hidden="true"><path/></svg>'
+      + '<div class="sf-tag-list">' + (list.length
+      ? list.map(o=>`<button type="button" class="sf-tag${cur.includes(o.name.toLowerCase())?' on':''}" data-tag="${escapeHtml(o.name)}">#${escapeHtml(o.name)}</button>`).join('')
       : '<div class="sf-tag-empty">아직 태그가 없어요</div>') + '</div>';
   };
   tagBtn.addEventListener('click', (e)=>{
@@ -11950,6 +11992,7 @@ function filterArchiveItems(items){
     if(pop.classList.contains('open')){ close(); return; }
     paint();
     pop.classList.add('open'); tagBtn.classList.add('on');
+    drawShape();
   });
   pop.addEventListener('click', (e)=>{
     const b = e.target.closest('.sf-tag');
@@ -11969,6 +12012,132 @@ function filterArchiveItems(items){
   });
   document.addEventListener('keydown', (e)=>{ if(e.key === 'Escape' && pop.classList.contains('open')) close(); });
 })();
+/* ---- 글쓰기 화면의 태그 칸 (노션식) ----
+   단 태그는 칩으로 앞에 서고, 뒤 칸에 쓰는 동안 아래에 목록이 뜹니다: 이 분류에서 이미
+   쓰인 태그(쓴 글자로 걸러짐)와, 없는 이름이면 맨 아래 '새 태그'. Enter·쉼표·띄어쓰기로
+   넣고, 빈 칸에서 Backspace 는 마지막 칩을 뺍니다. 세 개가 차면 입력칸이 사라집니다. */
+(function initArcTagBox(){
+  const hid = document.getElementById('arcTagsInput');
+  const entry = document.getElementById('arcTagEntry');
+  const chips = document.getElementById('arcTagChips');
+  const sug = document.getElementById('arcTagSug');
+  const box = document.getElementById('arcTagBox');
+  if(!hid || !entry || !chips || !sug || !box) return;
+  let opts = [], hi = -1;
+  const cur = ()=> parseTagInput(hid.value);
+  const text = ()=> entry.value.replace(/^#+/, '').trim();
+  const closeSug = ()=>{ sug.classList.remove('open'); opts = []; hi = -1; };
+  const paintSug = ()=>{
+    sug.innerHTML = opts.map((o,i)=>`<button type="button" class="ats-item${i===hi?' on':''}${o.isNew?' ats-new':''}" data-i="${i}">`
+      + (o.isNew ? `<span class="ats-label">새 태그</span>#${escapeHtml(o.name)}`
+                 : `#${escapeHtml(o.name)}<span class="ats-n">${o.n}</span>`)
+      + `</button>`).join('');
+    sug.classList.toggle('open', opts.length > 0);
+  };
+  const openSug = ()=>{
+    if(cur().length >= ARC_TAG_MAX || document.activeElement !== entry){ closeSug(); return; }
+    const q = text(), ql = q.toLowerCase();
+    const have = new Set(cur().map(x=>x.toLowerCase()));
+    const cat = document.getElementById('arcCategoryInput').value || currentArchiveCategory;
+    const all = arcTagCounts(cat);
+    opts = all.filter(o=> !have.has(o.name.toLowerCase()) && (!ql || o.name.toLowerCase().includes(ql))).slice(0, 30);
+    const exact = all.some(o=> o.name.toLowerCase() === ql);
+    if(q && !exact && !have.has(ql)) opts.push({ name:q, isNew:true });
+    /* Enter 가 고르는 것: 똑같은 이름 → 글자가 겹치는 있는 태그 중 맨 위 → 없으면 새 태그.
+       있는 태그를 먼저 고르게 해 비슷한 태그가 여러 벌 생기지 않게 합니다(새로 만들려면 ↓). */
+    hi = q ? opts.findIndex(o=> !o.isNew && o.name.toLowerCase() === ql) : -1;
+    if(q && hi < 0) hi = opts.length && !opts[0].isNew ? 0 : opts.findIndex(o=> o.isNew);
+    paintSug();
+  };
+  function paint(){
+    const t = cur();
+    chips.innerHTML = t.map((x,i)=>`<span class="arcd-chip">#${escapeHtml(x)}<button type="button" class="arcd-chip-x" data-i="${i}" title="빼기" aria-label="태그 빼기">×</button></span>`).join('');
+    const full = t.length >= ARC_TAG_MAX;
+    entry.style.display = full ? 'none' : '';
+    entry.placeholder = t.length ? '' : '태그 추가 (최대 ' + ARC_TAG_MAX + '개)';
+    if(full) closeSug();
+  }
+  const set = arr=>{ hid.value = tagsText(arr); paint(); };
+  const add = name=>{
+    name = String(name || '').replace(/^#+/, '').replace(/[\s,]+/g, '');
+    entry.value = '';
+    if(!name){ openSug(); return; }
+    const t = cur();
+    if(t.length >= ARC_TAG_MAX || t.some(x=> x.toLowerCase() === name.toLowerCase())){ openSug(); return; }
+    t.push(name); set(t);
+    if(t.length < ARC_TAG_MAX) openSug();
+  };
+  arcTagBoxPaint = ()=>{ entry.value = ''; closeSug(); paint(); };
+  arcTagFlush = ()=>{ if(text()) add(text()); closeSug(); };
+  entry.addEventListener('input', openSug);
+  entry.addEventListener('focus', openSug);
+  entry.addEventListener('blur', ()=> setTimeout(closeSug, 120));
+  entry.addEventListener('keydown', e=>{
+    if(e.isComposing || e.keyCode === 229) return;   // 한글 조합 중의 Enter 는 글자를 끝내는 것
+    if(e.key === 'ArrowDown' || e.key === 'ArrowUp'){
+      if(!opts.length) return;
+      e.preventDefault();
+      hi = (hi + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length;
+      paintSug(); return;
+    }
+    if(e.key === 'Enter'){
+      e.preventDefault();
+      if(hi >= 0 && opts[hi]) add(opts[hi].name); else add(text());
+      return;
+    }
+    if(e.key === ',' || e.key === ' '){
+      if(text()){ e.preventDefault(); add(text()); }
+      else e.preventDefault();
+      return;
+    }
+    if(e.key === 'Backspace' && !entry.value){
+      const t = cur(); if(t.length){ e.preventDefault(); t.pop(); set(t); openSug(); }
+      return;
+    }
+    if(e.key === 'Escape' && sug.classList.contains('open')){ e.stopPropagation(); closeSug(); }
+  });
+  /* 목록을 누르는 동안 입력칸이 포커스를 잃지 않게 */
+  sug.addEventListener('mousedown', e=> e.preventDefault());
+  sug.addEventListener('click', e=>{
+    const b = e.target.closest('.ats-item'); if(!b) return;
+    const o = opts[Number(b.dataset.i)]; if(o) add(o.name);
+    entry.focus();
+  });
+  chips.addEventListener('mousedown', e=>{ if(e.target.closest('.arcd-chip-x')) e.preventDefault(); });
+  chips.addEventListener('click', e=>{
+    const x = e.target.closest('.arcd-chip-x'); if(!x) return;
+    const t = cur(); t.splice(Number(x.dataset.i), 1); set(t);
+    entry.focus();
+  });
+  box.addEventListener('mousedown', e=>{
+    if(e.target === box || e.target === chips){ e.preventDefault(); entry.focus(); }
+  });
+  paint();
+})();
+
+/* 목록의 태그를 누르면 그 자리에서 바로 태그 검색 — 카드·칸이 글을 여는 클릭보다 먼저
+   받도록 #archiveBody 에서 capture 로 가로챕니다. 선택 모드에서는 고르기가 우선이고,
+   PROMPT 칸의 글씨가 아직 안 보일 때(폰에서 첫 탭으로 펼치기 전)는 칸의 동작을 그대로 둡니다. */
+(function initArcTagLinks(){
+  const body = document.getElementById('archiveBody');
+  if(!body) return;
+  body.addEventListener('click', (e)=>{
+    const t = e.target.closest('.arc-tag-link');
+    if(!t || arcSelectMode) return;
+    const cap = t.closest('.arc-nai-cap');
+    /* 마우스면 누르는 순간 이미 올려 둔 것이라 보이고, 터치면 첫 탭으로 펼친(.revealed) 뒤에만 */
+    if(cap && !matchMedia('(hover:hover)').matches && !t.closest('.revealed')) return;
+    e.preventDefault(); e.stopPropagation();
+    const inp = document.getElementById('arcSearchInput');
+    const q = '#' + t.dataset.tag;
+    /* 이미 그 태그로 찾는 중이면 검색을 풉니다 */
+    arcSearchTerm = arcSearchTerm.trim().toLowerCase() === q.toLowerCase() ? '' : q;
+    if(inp) inp.value = arcSearchTerm;
+    arcPage = 1;
+    renderArchive();
+  }, true);
+})();
+
 /* 글 화면의 태그를 누르면 — 그 글의 분류 목록으로 돌아가 그 태그로 검색합니다 */
 function searchArcTag(tag, cat){
   if(cat && cat !== currentArchiveCategory) setArchiveCategory(cat);
@@ -12484,7 +12653,7 @@ function renderOocCards(wrap, items, pageItems, start, displayNo, allFolder, tot
       + `<div class="oocd-body">${lockedF ? '' : (seg.title ? `<b class="oocd-bt">${escapeHtml(seg.title)}</b>` : '') + escapeHtml(oocPreview(seg.text))}</div>`
       + `<i class="oocd-sp oocd-sp3"></i>`
       + `<div class="oocd-ft"><span class="oocd-date">${escapeHtml(item.date || '')}</span>`
-      + `<span class="oocd-tags">${lockedF ? '' : escapeHtml(tagsText(item.tags))}</span>`
+      + `<span class="oocd-tags">${lockedF ? '' : tagLinksHtml(item.tags)}</span>`
       + (segs.length > 1 ? `<span class="oocd-pg"><button type="button" class="oocd-pbtn" data-d="-1" aria-label="이전">‹</button><span class="oocd-pn">${k+1} / ${segs.length}</span><button type="button" class="oocd-pbtn" data-d="1" aria-label="다음">›</button></span>` : '')
       + (lockedF ? '' : `<button type="button" class="oocd-copy" title="복사"></button>`)
       + `</div></article>`;
@@ -12736,7 +12905,7 @@ function renderArchive(){
           ${lockedF?'' :`<div class="arc-nai-no">${displayNo.get(item)||''}</div>
           <div class="arc-nai-title">${escapeHtml(item.title)}</div>
           ${(item.subtitle||'').trim()?`<div class="arc-nai-sub">${escapeHtml(item.subtitle)}</div>`:''}
-          ${normTags(item.tags).length?`<div class="arc-nai-tags">${escapeHtml(tagsText(item.tags))}</div>`:''}
+          ${normTags(item.tags).length?`<div class="arc-nai-tags">${tagLinksHtml(item.tags)}</div>`:''}
           ${item.date?`<div class="arc-nai-date">${escapeHtml(item.date)}</div>`:''}`}
         </div></div>
       </div>`;

@@ -6617,11 +6617,34 @@ body.logged-in .msg-row.persona .msg-text:empty:before{color:var(--text-muted);}
 .arcd-tag:hover{color:var(--accent);}
 .arcd-editing .arcd-tags{display:none !important;}
 .arc-detail-bar:has(#arcViewTags:not(:empty)){height:auto;min-height:66px;padding-bottom:12px;}
-.arcd-tag-input{display:none;font-family:var(--mono);font-size:11px;font-weight:400;line-height:1.35;
-  color:var(--text-muted);width:100%;border:0;outline:none;background:transparent;padding:0;margin:4px 0 0;}
-.arcd-tag-input::placeholder{color:var(--rule-soft);}
-body.logged-in .arcd-tag-input{border:0;padding:0;}
-.arcd-editing .arcd-tag-input{display:block;}
+/* 글쓰기 태그 칸 — [#태그 ×] 칩 뒤에 입력칸, 그 아래 목록 */
+.arcd-tagbox{display:none;position:relative;align-items:center;flex-wrap:wrap;gap:4px 5px;
+  margin-top:5px;min-height:20px;cursor:text;}
+.arcd-editing .arcd-tagbox{display:flex;}
+.arcd-tagchips{display:contents;}
+.arcd-chip{display:inline-flex;align-items:center;gap:3px;height:20px;padding:0 4px 0 7px;
+  background:var(--surface-2);font-family:var(--mono);font-size:11px;line-height:1;color:var(--text);
+  white-space:nowrap;cursor:default;}
+.arcd-chip-x{border:0;background:transparent;padding:0;width:14px;height:20px;cursor:pointer;
+  font-family:system-ui,'Segoe UI Symbol',sans-serif;font-size:12px;line-height:1;color:var(--text-muted);
+  display:inline-flex;align-items:center;justify-content:center;}
+.arcd-chip-x:hover{color:var(--accent);}
+.arcd-tag-entry{flex:1 1 90px;min-width:90px;height:20px;font-family:var(--mono);font-size:11px;
+  color:var(--text);border:0;outline:none;background:transparent;padding:0;margin:0;}
+.arcd-tag-entry::placeholder{color:var(--rule-soft);}
+body.logged-in .arcd-tag-entry{border:0;padding:0;}
+.arcd-tag-sug{display:none;position:absolute;top:calc(100% + 6px);left:0;width:220px;max-height:220px;
+  overflow-y:auto;padding:5px 0;box-sizing:border-box;background:var(--bg);border:1px solid #4d4d4d;
+  box-shadow:0 6px 18px rgba(0,0,0,.08);z-index:45;}
+.arcd-tag-sug.open{display:block;}
+.ats-item{display:flex;align-items:center;gap:8px;width:100%;border:0;background:transparent;
+  padding:5px 12px;text-align:left;font-family:var(--mono);font-size:12px;line-height:1.35;
+  color:var(--text);cursor:pointer;}
+.ats-item.on,.ats-item:hover{color:var(--accent);font-variation-settings:'wght' 800;}
+.ats-n{margin-left:auto;font-size:10px;color:var(--text-muted);font-variation-settings:'wght' 400;}
+.ats-label{font-size:10px;color:var(--text-muted);font-variation-settings:'wght' 400;}
+.ats-new{border-top:1px solid var(--rule-soft);}
+.ats-new:first-child{border-top:0;}
 .arcd-editing .arc-detail-bar{height:auto;min-height:66px;padding-bottom:12px;}
 
 .arc-nai-tags{color:rgba(255,255,255,.72);font-size:10px;font-weight:400;line-height:1.35;margin-top:3px;
@@ -6639,17 +6662,16 @@ body.logged-in .arcd-tag-input{border:0;padding:0;}
 .archive-search .sf-tag-btn:hover,
 .archive-search .sf-tag-btn.on{color:var(--accent);font-variation-settings:'wght' 800;}
 .archive-search .sf-tag-pop{display:none;position:absolute;top:calc(100% + 10px);right:-6px;
-  height:auto;margin:0;width:260px;box-sizing:border-box;padding:0;
-  background:var(--bg);border:1px solid #4d4d4d;border-radius:0;
-  box-shadow:0 6px 18px rgba(0,0,0,.08);z-index:40;}
+  height:auto;margin:0;width:200px;box-sizing:border-box;padding:0;
+  background:transparent;border:0;border-radius:0;z-index:40;}
+/* 상자+꼬리 한 덩어리 SVG(main.js drawShape) — 선·바탕·그림자를 모두 이것이 그립니다 */
+.archive-search .sf-tag-shape{position:absolute;top:0;left:0;overflow:visible;display:block;
+  pointer-events:none;filter:drop-shadow(0 6px 9px rgba(0,0,0,.08));}
+.archive-search .sf-tag-shape path{fill:var(--bg);stroke:#4d4d4d;stroke-width:1;stroke-linejoin:miter;}
+.archive-search .sf-tag-list{position:relative;}
 .archive-search .sf-tag-pop.open{display:block;}
 .archive-search .sf-tag-list{display:flex;flex-wrap:wrap;gap:9px 14px;align-content:flex-start;
   max-height:230px;overflow-y:auto;padding:14px 16px;box-sizing:border-box;}
-/* 말풍선 꼬리 — # 단추 한가운데를 가리킵니다(단추 폭 22 → 가운데 11, 말풍선이 6px 더 나가 있어 17).
-   45° 돌린 네모의 위·왼쪽 두 변만 선을 그어 뾰족한 끝을 만들고, 바탕색으로 상자의 선을 덮습니다. */
-.archive-search .sf-tag-pop::before{content:'';position:absolute;top:-5px;right:12.5px;
-  width:8px;height:8px;background:var(--bg);border-top:1px solid #4d4d4d;border-left:1px solid #4d4d4d;
-  transform:rotate(45deg);}
 .archive-search .sf-tag-pop .sf-tag{height:auto;margin:0;padding:0;border:0;background:transparent;
   font-family:var(--mono);font-size:12px;line-height:1.4;color:var(--text-muted);cursor:pointer;
   font-variation-settings:'wght' 400;transition:color .16s ease, font-variation-settings .16s ease;}
@@ -6657,9 +6679,7 @@ body.logged-in .arcd-tag-input{border:0;padding:0;}
 .archive-search .sf-tag-pop .sf-tag.on{color:var(--accent);font-variation-settings:'wght' 800;}
 .archive-search .sf-tag-empty{font-size:11.5px;color:var(--text-muted);}
 @media (max-width:768px){
-  .archive-search .sf-tag-pop{top:auto;bottom:calc(100% + 10px);right:0;width:min(260px, calc(100vw - 28px));}
-  /* 폰은 위로 열리므로 꼬리도 아래를 가리킵니다 */
-  .archive-search .sf-tag-pop::before{top:auto;bottom:-5px;right:6.5px;transform:rotate(225deg);}
+  .archive-search .sf-tag-pop{top:auto;bottom:calc(100% + 10px);right:0;width:min(200px, calc(100vw - 28px));}
 }
 
 /* ---- LOG 넓게 보기: ← 를 아래 목록의 왼쪽 선에 맞춥니다 (2026-11-30) ----
@@ -6689,3 +6709,8 @@ body.logged-in .arcd-tag-input{border:0;padding:0;}
   .app-window,.app-shell{overflow:visible;}
   .sidebar{padding-bottom:0;margin-bottom:calc(var(--trim-gap) / var(--ui-scale) * -1);}
 }
+
+/* 목록의 태그는 하나씩 눌립니다 — 누르면 그 태그로 검색(main.js initArcTagLinks) */
+.arc-tag-link{cursor:pointer;transition:color .16s ease;}
+.arc-tag-link:hover{color:var(--accent);}
+.arc-nai-overlay:not(.arc-nai-overlay-static) .arc-tag-link:hover{color:#fff;text-decoration:underline;}
