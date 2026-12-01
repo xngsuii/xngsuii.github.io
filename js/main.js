@@ -82,6 +82,7 @@ function applyEditMode(){
 
   document.getElementById('siteName').readOnly = !isLoggedIn;
   document.getElementById('homeIntro').contentEditable = isLoggedIn ? 'true' : 'false';
+  { const h = document.getElementById('homeHandle'); if(h) h.contentEditable = isLoggedIn ? 'true' : 'false'; }
 
   safely('배너', ()=>{ introBannerAdj && introBannerAdj.paint(); });
   /* 보기 모드로 돌아오면 선택 줄이 남아 있으면 안 됩니다 —
@@ -832,6 +833,7 @@ async function loadState(){
   { const u = await storageGet('portalUpdated', null); state.portalUpdated = typeof u === 'string' ? u : ''; }
   state.portalGroups = normalizePortalGroups(await storageGet('portalGroups', null));
   { const m = await storageGet('portalMadeBy', null); state.portalMadeBy = typeof m === 'string' ? m : ''; }
+  { const h = await storageGet('homeHandle', null); state.homeHandle = typeof h === 'string' ? h : '@xngsuii'; }
   state.widgets = normalizeWidgets(await storageGet('widgets', null));
   state.cursors = normalizeCursors(await storageGet('cursors', null));
   state.cursorFx = normalizeCursorFx(await storageGet('cursorFx', null));
@@ -885,7 +887,10 @@ function renderAll(){
   renderMusicWidget();
   document.getElementById('siteName').value = state.siteName;
   syncDocTitle();
-  document.getElementById('homeIntro').innerText = state.homeIntro;
+  /* 소개글은 꾸밈(굵게·색 등)을 담으려고 HTML 로 저장합니다. 예전 글은 글자뿐이라
+     logContentToHtml 이 줄바꿈을 <br> 로 바꿔 그대로 보여 줍니다. */
+  { const hi = document.getElementById('homeIntro'); hi.innerHTML = logContentToHtml(state.homeIntro || ''); markHighlights(hi); }
+  { const h = document.getElementById('homeHandle'); if(h) h.innerText = state.homeHandle || ''; }
   renderNavSubs();
   renderPortalSub();
   renderCards();
@@ -1368,30 +1373,90 @@ let viewEnterTimer = null;
 /* 메뉴를 옮길 때 화면을 바꾸는 유일한 통로입니다. 화면이 실제로 달라질 때만
    올라오는 애니메이션을 겁니다 — 같은 화면에서 카테고리만 고른 것까지 다시
    올리면 눈이 피곤합니다. */
-/* ---- HOME 등장 ----
-   선이 먼저 그어지고 그 다음 내용이 들어옵니다. CSS 가 전부 그리고, 여기서는
-   .hg-intro 를 붙였다 떼기만 합니다 — 붙어 있는 동안에는 칸 테두리가 투명하고
-   대신 .hg-line 이 그어지므로, **끝나면 반드시 떼야** 원래 테두리로 돌아옵니다.
-   style.css 의 마지막 animation-delay + --hi-fade 보다 조금 길게 잡습니다. */
-const HOME_INTRO_MS = 1300;
-let homeIntroTimer = null;
-function restartHomeIntro(){
-  const grid = document.querySelector('#home-intro-page .home-grid');
-  if(!grid) return;
-  /* .hg-hold 는 index.html 에 적혀 있는 '아직 아무것도 없음' 표시입니다.
-     **어떤 경로로 들어오든 반드시 떼야 합니다** — 남겨 두면 HOME 이 빈
-     격자만 보인 채로 남습니다(그래서 아래 폰 분기보다 먼저 뗍니다). */
-  grid.classList.remove('hg-hold');
-  clearTimeout(homeIntroTimer);
-  grid.classList.remove('hg-intro');
-  void grid.offsetWidth;          // 같은 애니메이션을 다시 걸려면 한 번 끊어야 합니다
-  grid.classList.add('hg-intro');
-  homeIntroTimer = setTimeout(()=> grid.classList.remove('hg-intro'), HOME_INTRO_MS);
+/* ---- HOME 등장 (2026-12, 묶음 구성) ----
+   순서(주인 지정): 낫표가 먼저 묶음을 두르고(PORTAL 과 같은 15px 간격) → 글자가 위에서
+   아래로 쓸어내리듯 나타나고 → 배너 칸의 테두리가 그어지고 → 그 안에서 사진이 스르르
+   나타나고 → 다 그려지면 낫표가 원래 자리(패널 모서리)로 돌아갑니다.
+   글자·테두리·사진은 CSS(.hm.hm-intro)가 그리고, 여기서는 그 표시를 붙였다 떼고 낫표의
+   목표(trimHoldEl)만 정합니다. HOME_INTRO_MS 는 CSS 의 마지막 지연 + 길이보다 조금 길게,
+   HOME_TRIM_BACK_MS 는 그 뒤 낫표가 돌아가기 시작하는 때입니다. */
+const HOME_INTRO_MS = 1600;
+const HOME_TRIM_BACK_MS = 1650;
+let homeIntroTimer = null, homeTrimTimer = null;
+var trimHoldEl = null;   // var: syncTrimToPortal 이 이 줄보다 먼저 불려도 멈추지 않게
+function endHomeIntro(){
+  clearTimeout(homeIntroTimer); clearTimeout(homeTrimTimer);
+  document.getElementById('homeBundle')?.classList.remove('hm-intro');
+  document.querySelector('.trim-marks')?.classList.remove('tm-intro');
+  if(trimHoldEl){ trimHoldEl = null; if(typeof syncTrimToPortal === 'function') syncTrimToPortal(false); }
+}
+/* boot 은 사이트를 처음 열 때만 true 입니다. 낫표가 묶음 곁에서 그어져 패널 모서리로
+   펼쳐지는 것은 그때 한 번뿐이고, 다른 메뉴에서 HOME 으로 돌아올 때는 낫표가 제자리에
+   그대로 있고 묶음만 다시 그려집니다(주인 요청). */
+function restartHomeIntro(boot){
+  const hm = document.getElementById('homeBundle');
+  if(!hm) return;
+  /* hm-hold 는 '아직 아무것도 없음' 표시 — 어떤 길로 들어오든 반드시 뗍니다 */
+  hm.classList.remove('hm-hold');
+  clearTimeout(homeIntroTimer); clearTimeout(homeTrimTimer);
+  hm.classList.remove('hm-intro');
+  void hm.offsetWidth;          // 같은 애니메이션을 다시 걸려면 한 번 끊어야 합니다
+  hm.classList.add('hm-intro');
+  /* 낫표는 꼭짓점에서 뻗어 그어집니다(.trim-marks.tm-intro) — 처음 열 때만 */
+  const tmk = boot ? document.querySelector('.trim-marks') : null;
+  if(tmk){ tmk.classList.remove('tm-intro'); void tmk.offsetWidth; tmk.classList.add('tm-intro'); }
+  homeIntroTimer = setTimeout(()=>{ hm.classList.remove('hm-intro'); tmk && tmk.classList.remove('tm-intro'); }, HOME_INTRO_MS);
+  /* 낫표는 PC 에서만 보입니다(폰은 감춤) */
+  if(boot && !isMobileWidth() && typeof syncTrimToPortal === 'function'){
+    trimHoldEl = hm;
+    syncTrimToPortal(true);
+    homeTrimTimer = setTimeout(()=>{ trimHoldEl = null; syncTrimToPortal(false); }, HOME_TRIM_BACK_MS);
+  }
+}
+
+/* ---- HOME 에서 나갈 때 ----
+   들어올 때의 순서를 거꾸로(사진이 흐려지고 → 테두리가 되감기고 → 글자가 아래에서부터
+   걷힘, 낫표는 제외) 보여 준 뒤에 새 화면이 평소처럼 떠오릅니다(주인 요청).
+   화면 전환 자체는 그 자리에서 일어나야 합니다 — 뒤따르는 코드(목록 그리기·줄 수
+   재기·주소 쓰기)가 새 화면이 켜져 있다고 믿고 움직이기 때문입니다. 그래서 HOME 묶음의
+   **복제본**을 .main 위 같은 자리에 띄워 그것만 되감고, 새 화면은 그동안 자리는 잡되
+   보이지 않게(.view-wait) 둡니다. 복제본에서는 id 를 모두 지워 같은 이름이 둘이 되지 않게 합니다. */
+const HOME_OUTRO_MS = 660;   // css .hm.hm-outro 의 마지막(.3s 지연 + .32s)보다 조금 길게
+let homeOutroTimer = null, homeOutroGhost = null;
+function clearHomeOutro(){
+  clearTimeout(homeOutroTimer);
+  if(homeOutroGhost){ homeOutroGhost.remove(); homeOutroGhost = null; }
+  document.querySelectorAll('.view.view-wait').forEach(v=> v.classList.remove('view-wait'));
+}
+function makeHomeGhost(){
+  const hm = document.getElementById('homeBundle');
+  const main = document.querySelector('.main');
+  if(!hm || !main || !hm.offsetWidth || hm.classList.contains('hm-hold')) return null;
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
+  if(typeof rtBootUp === 'function' && rtBootUp()) return null;   // 주소로 바로 들어오는 중(막이 덮고 있음)
+  const z = uiScale(), mr = main.getBoundingClientRect(), r = hm.getBoundingClientRect();
+  const g = hm.cloneNode(true);
+  g.removeAttribute('id');
+  g.querySelectorAll('[id]').forEach(e=> e.removeAttribute('id'));
+  g.querySelectorAll('.login-sheet, [data-editonly]').forEach(e=> e.remove());
+  const ti = g.querySelector('.intro-sitename'), oi = hm.querySelector('.intro-sitename');
+  if(ti && oi) ti.value = oi.value;     // 복제는 입력칸의 '지금 값'을 가져오지 않습니다
+  g.classList.remove('hm-intro', 'hm-hold');
+  g.classList.add('hm-ghost', 'hm-outro');
+  g.style.cssText = 'position:absolute;margin:0;z-index:15;pointer-events:none;'
+    + 'left:' + ((r.left - mr.left) / z + main.scrollLeft) + 'px;'
+    + 'top:' + ((r.top - mr.top) / z + main.scrollTop) + 'px;'
+    + 'width:' + (r.width / z) + 'px;';
+  main.appendChild(g);
+  return g;
 }
 
 function activateView(view){
   const el = document.getElementById('view-' + view);
   if(!el) return;
+  clearHomeOutro();
+  const leavingHome = view !== 'home' && !!document.getElementById('view-home')?.classList.contains('active');
+  const ghost = leavingHome ? makeHomeGhost() : null;
   clearScrollLive();   // 보이던 막대를 다음 화면까지 끌고 가지 않습니다
   /* 상세 화면에서 다른 곳으로 옮기면 '상세를 보고 있다' 표시를 지웁니다 —
      사이드바에서 PAIR 을 다시 누르는 것도 이 길로 들어옵니다. */
@@ -1412,11 +1477,25 @@ function activateView(view){
   const changed = !el.classList.contains('active');
   document.querySelectorAll('.view').forEach(v=> v.classList.remove('active', 'view-enter'));
   el.classList.add('active');
-  if(!changed) return;
-  el.classList.add('view-enter');
-  clearTimeout(viewEnterTimer);
-  viewEnterTimer = setTimeout(()=> el.classList.remove('view-enter'), VIEW_ENTER_MS);
+  if(!changed){ if(ghost) ghost.remove(); return; }
+  const enter = ()=>{
+    el.classList.add('view-enter');
+    clearTimeout(viewEnterTimer);
+    viewEnterTimer = setTimeout(()=> el.classList.remove('view-enter'), VIEW_ENTER_MS);
+  };
+  if(ghost){
+    homeOutroGhost = ghost;
+    el.classList.add('view-wait');
+    homeOutroTimer = setTimeout(()=>{
+      clearHomeOutro();
+      if(!el.classList.contains('active')) return;
+      enter();
+      /* 기다리는 동안 숨어서 지나가 버린 PORTAL 의 줄 떠오르기를 다시 겁니다 */
+      if(view === 'portal' && typeof pfPlayEnter === 'function') pfPlayEnter();
+    }, HOME_OUTRO_MS);
+  }else enter();
   if(view === 'home') restartHomeIntro();
+  else endHomeIntro();
 }
 /* 재단선은 화면이 바뀌는 모든 길(activateView)에서 맞춥니다 — PORTAL 이면 표로,
    아니면 제자리로. 함수가 뒤에 있어 typeof 로 확인합니다. */
@@ -2006,11 +2085,14 @@ async function pfDragEnd(){
    전환이 걸리지 않습니다. 표 자리는 getBoundingClientRect 가 아니라 offset 으로
    잽니다: 화면이 들어올 때 20px 떠오르는 움직임(view-enter) 도중에 재면 그만큼
    어긋난 곳을 겨냥하기 때문입니다. 이동량은 정수로 반올림해 선이 번지지 않게 합니다. */
-var PF_TRIM_GAP = 15;   // var: syncTrimToPortal 이 이 줄보다 먼저 불려도 TDZ 로 멈추지 않게
+var PF_TRIM_GAP = 15;
+var HM_TRIM_GAP = 26;   // HOME 묶음을 두를 때의 간격 — 성분표보다 넉넉하게(주인 요청)   // var: syncTrimToPortal 이 이 줄보다 먼저 불려도 TDZ 로 멈추지 않게
 function syncTrimToPortal(instant){
   const marks = document.querySelectorAll('.trim-marks > i');
   if(!marks.length) return;
-  const on = document.getElementById('view-portal')?.classList.contains('active') && !isMobileWidth();
+  /* HOME 등장 중에는 묶음(trimHoldEl)을, PORTAL 에서는 성분표를 두릅니다 */
+  const holdEl = (typeof trimHoldEl !== 'undefined' && trimHoldEl && trimHoldEl.isConnected) ? trimHoldEl : null;
+  const on = !isMobileWidth() && (!!holdEl || !!document.getElementById('view-portal')?.classList.contains('active'));
   const apply = (fn)=>{
     if(instant) marks.forEach(m=> m.style.transition = 'none');
     fn();
@@ -2019,7 +2101,7 @@ function syncTrimToPortal(instant){
   if(!on){ apply(()=> marks.forEach(m=> m.style.transform = '')); return; }
   const main = document.querySelector('.main');
   const view = document.getElementById('view-portal');
-  const pf = document.getElementById('portalFacts');
+  const pf = holdEl || document.getElementById('portalFacts');
   if(!main || !view || !pf || !pf.offsetWidth) return;
   /* 표의 실제 자리(소수점까지) — 화면이 들어오며 떠오르는 중이면(view-enter) 그 이동만큼을
      빼서 멈춘 뒤의 자리를 겨냥합니다. offsetLeft 같은 정수 값은 반올림 때문에 좌우가
@@ -2036,7 +2118,7 @@ function syncTrimToPortal(instant){
   const L = pr.left - tx, T = pr.top - ty;
   const R = pr.right - tx, B = pr.bottom - ty;
   /* 표와 낫표 사이 15px(30.5 는 너무 넓다는 주인 판단). */
-  const G = PF_TRIM_GAP;
+  const G = holdEl ? HM_TRIM_GAP : PF_TRIM_GAP;
   /* 원래 자리는 transform 의 영향을 받지 않는 offset 으로 잽니다.
      예전에는 transform 을 잠깐 걷고 쟀다가 되돌렸는데, 그 '되돌림'이 전환을 끈 채로
      목표값을 다시 넣는 것이라 **움직이는 도중에 한 번 더 불리면 그 자리에서 목표로
@@ -3206,7 +3288,82 @@ document.getElementById('siteName').addEventListener('change', e=>{ if(!isLogged
 /* 저장은 칸을 벗어날 때(change) 하지만, 탭 제목은 치는 대로 따라가게 둡니다 */
 document.getElementById('siteName').addEventListener('input', e=>{ if(isLoggedIn) syncDocTitle(e.target.value); });
 
-document.getElementById('homeIntro').addEventListener('blur', e=>{ if(!isLoggedIn)return; state.homeIntro=e.target.innerText; storageSet('homeIntro',state.homeIntro); });
+document.getElementById('homeIntro').addEventListener('blur', e=>{
+  if(!isLoggedIn) return;
+  /* 비어 보이면(남은 <br> 하나 등) 빈 글로 — 그래야 '소개글을 입력하세요' 안내가 다시 뜹니다 */
+  const html = e.target.innerText.trim() ? e.target.innerHTML : '';
+  if(!html) e.target.innerHTML = '';
+  if(html === (state.homeIntro || '')) return;
+  state.homeIntro = html; storageSet('homeIntro', state.homeIntro);
+});
+/* ---- 소개글 꾸미기 막대 ----
+   글을 고르면 고른 글 바로 위 가운데에 한 줄로 뜹니다. 몸통(body)에 붙어 있어
+   창의 90% 축소를 받지 않습니다 — 자리는 화면 좌표로 잽니다. 단추를 누르는 동안
+   고른 글이 풀리지 않게 mousedown 을 막고, 색 고르기 창이 열려 있는 동안은
+   (HEX 칸에 커서가 들어가 선택이 바뀌어도) 닫지 않습니다. */
+(function initHomeFmt(){
+  const bar = document.getElementById('hmFmt');
+  const ed  = document.getElementById('homeIntro');
+  if(!bar || !ed) return;
+  const hide = ()=> bar.classList.remove('show');
+  const place = ()=>{
+    if(!isLoggedIn){ hide(); return; }
+    if(bar.querySelector('.rt-cpick.open') || bar.contains(document.activeElement)) return;
+    const sel = window.getSelection();
+    if(!sel || !sel.rangeCount || sel.isCollapsed){ hide(); return; }
+    const r = sel.getRangeAt(0);
+    if(!ed.contains(r.commonAncestorContainer)){ hide(); return; }
+    const rect = r.getBoundingClientRect();
+    if(!rect.width && !rect.height){ hide(); return; }
+    bar.classList.add('show');
+    const w = bar.offsetWidth, h = bar.offsetHeight;
+    const left = Math.max(8, Math.min(window.innerWidth - w - 8, rect.left + rect.width / 2 - w / 2));
+    let top = rect.top - h - 8;
+    if(top < 8) top = rect.bottom + 8;   // 위에 자리가 없으면 아래로
+    bar.style.left = left + 'px'; bar.style.top = top + 'px';
+  };
+  document.addEventListener('selectionchange', ()=>{ clearTimeout(place._t); place._t = setTimeout(place, 30); });
+  window.addEventListener('resize', hide);
+  bar.addEventListener('mousedown', e=>{ if(!e.target.closest('.cp-hex')) e.preventDefault(); });
+  bar.querySelectorAll('button[data-cmd]').forEach(b=>{
+    b.addEventListener('click', ()=>{
+      ed.focus({preventScroll:true});
+      document.execCommand(b.dataset.cmd, false, null);
+      place();
+    });
+  });
+  document.getElementById('hmFmtColor')?.addEventListener('input', e=>{
+    ed.focus({preventScroll:true});
+    toggleForeColor(e.target.value);
+  });
+  document.getElementById('hmFmtHl')?.addEventListener('input', e=>{
+    ed.focus({preventScroll:true});
+    applyHighlight(e.target.value);
+  });
+  /* 바깥을 누르면 닫습니다(색 창 안은 예외) */
+  document.addEventListener('mousedown', e=>{
+    if(!bar.classList.contains('show')) return;
+    if(e.target.closest('#hmFmt') || e.target.closest('#homeIntro')) return;
+    hide();
+  });
+})();
+/* HOME 아이디 — 한 줄짜리라 Enter 는 줄을 바꾸지 않고 마칩니다. Esc 는 되돌립니다. */
+(function initHomeHandle(){
+  const el = document.getElementById('homeHandle');
+  if(!el) return;
+  el.addEventListener('keydown', e=>{
+    if(e.key === 'Enter'){ e.preventDefault(); el.blur(); }
+    else if(e.key === 'Escape'){ el.innerText = state.homeHandle || ''; el.blur(); }
+  });
+  el.addEventListener('blur', ()=>{
+    if(!isLoggedIn) return;
+    const v = el.innerText.replace(/\s+/g, ' ').trim();
+    el.innerText = v;
+    if(v === (state.homeHandle || '')) return;
+    state.homeHandle = v;
+    storageSet('homeHandle', v);
+  });
+})();
 
 const introBannerAdj = createAdjustable(
   document.getElementById('introBannerBox'),
@@ -4659,6 +4816,7 @@ function afCutEdge(frag, n, fromEnd){
 function afWrapper(m, subColor, parenColor){
   if(m[1] !== undefined){                      // ***굵은기울임***
     const b = document.createElement('b'), i = document.createElement('i');
+    i.className = 'af-i';                      // SETTING 에서 기울임을 끄면 이것만 바로 섭니다
     b.appendChild(i);
     return { outer:b, inner:i, cut:3, stars:true };
   }
@@ -4668,6 +4826,7 @@ function afWrapper(m, subColor, parenColor){
   }
   if(m[3] !== undefined){                      // *기울임*
     const i = document.createElement('i');
+    i.className = 'af-i';
     return { outer:i, inner:i, cut:1, stars:true };
   }
   const s = document.createElement('span');    // "보조색" / “보조색” / (괄호색) — 기호는 유지
@@ -11948,7 +12107,10 @@ function filterArchiveItems(items){
   const tagBtn = document.getElementById('arcTagBtn');
   const pop = document.getElementById('arcTagPop');
   if(!tagBtn || !pop) return;
-  const close = ()=>{ pop.classList.remove('open'); tagBtn.classList.remove('on'); };
+  /* 닫을 때 안의 그림(말풍선 SVG)까지 비웁니다 — 폰(사파리)에서 display:none 만으로는
+     drop-shadow 필터가 화면에 남아 그림자만 떠 있었습니다(주인 지적). 열 때 paint() 가
+     처음부터 다시 그립니다. */
+  const close = ()=>{ pop.classList.remove('open'); tagBtn.classList.remove('on'); pop.innerHTML = ''; };
   /* 말풍선은 상자와 꼬리를 **한 줄의 SVG 경로**로 그립니다. 상자 선(CSS border)에 꼬리를
      따로 붙이면 배율(125% 등)에 따라 두 도형의 이음매가 반 픽셀씩 어긋나 틈이 보였습니다
      (주인 지적). 경로 하나면 이음매가 없습니다. 크기는 열 때마다 재서 그리므로 태그가 많아
@@ -15360,7 +15522,7 @@ function initLockPane(){
 const LOOK_GRAY_KEYS = ['pair', 'oc', 'prompt', 'review'];
 /* 글 본문의 줄간격(배수)·자간(px)·문단 간격(px). 기본값은 지금까지의 값 그대로라
    한 번도 건드리지 않으면 아무것도 달라지지 않습니다. 범위는 화면의 막대와 같습니다. */
-const TEXT_DEFAULT = { lh:1.6, ls:0, gap:4, justify:false, hl:'fill' };
+const TEXT_DEFAULT = { lh:1.6, ls:0, gap:4, justify:false, hl:'fill', starItalic:true };
 const HL_STYLES = [ { key:'fill', name:'칠하기' }, { key:'under', name:'밑줄형' } ];
 const TEXT_RANGE   = { lh:[1.2, 2.4], ls:[-1, 2], gap:[0, 20] };
 function normalizeLookCfg(v){
@@ -15377,7 +15539,9 @@ function normalizeLookCfg(v){
                         /* 양쪽 정렬 — 끈 것이 기본(지금까지처럼 왼쪽 맞춤) */
                         justify: !!t.justify,
                         /* 형광펜 모양 — fill 칠하기(기본) / under 글자 아래 절반만 */
-                        hl: t.hl === 'under' ? 'under' : 'fill' } };
+                        hl: t.hl === 'under' ? 'under' : 'fill',
+                        /* *글자* 를 기울일지 — 끄면 별표만 사라지고 글자는 바로 섭니다 */
+                        starItalic: t.starItalic !== false } };
 }
 function lookCfg(){
   if(!state.lookCfg) state.lookCfg = normalizeLookCfg(null);
@@ -15395,6 +15559,7 @@ function applyLookCfg(){
   root.style.setProperty('--body-gap', t.gap + 'px');
   root.style.setProperty('--body-align', t.justify ? 'justify' : 'start');
   document.body.classList.toggle('hl-under', t.hl === 'under');
+  document.body.classList.toggle('no-star-italic', t.starItalic === false);
 }
 /* ---- 형광펜 모양 ----
    저장된 형광펜은 <span style="background-color:…"> 입니다. '밑줄형'은 그 색을 글자
@@ -15440,6 +15605,11 @@ function paintDispNums(){
     j.textContent = t.justify ? '켬' : '끔';
     j.classList.toggle('wg-chip-on', !!t.justify);
   }
+  const si = document.getElementById('dispStarItalic');
+  if(si){
+    si.textContent = t.starItalic !== false ? '켬' : '끔';
+    si.classList.toggle('wg-chip-on', t.starItalic !== false);
+  }
 }
 function renderDispText(){
   const t = lookCfg().text;
@@ -15466,10 +15636,15 @@ function initDispText(){
     applyLookCfg(); paintDispNums();
     if(isLoggedIn) storageSet('lookCfg', state.lookCfg);
   });
+  document.getElementById('dispStarItalic')?.addEventListener('click', ()=>{
+    lookCfg().text.starItalic = lookCfg().text.starItalic === false;
+    applyLookCfg(); paintDispNums();
+    if(isLoggedIn) storageSet('lookCfg', state.lookCfg);
+  });
   document.getElementById('dispReset')?.addEventListener('click', ()=>{
-    /* 형광펜 모양은 간격이 아니라서 '기본으로'가 건드리지 않습니다 */
-    const hl = lookCfg().text.hl;
-    lookCfg().text = Object.assign({}, TEXT_DEFAULT, { hl });
+    /* 형광펜 모양·별표 기울임은 간격이 아니라서 '기본으로'가 건드리지 않습니다 */
+    const hl = lookCfg().text.hl, starItalic = lookCfg().text.starItalic;
+    lookCfg().text = Object.assign({}, TEXT_DEFAULT, { hl, starItalic });
     applyLookCfg(); renderDispText();
     if(isLoggedIn) storageSet('lookCfg', state.lookCfg);
   });
@@ -18000,7 +18175,7 @@ async function boot(){
   /* HOME 들어오는 움직임은 여기서 처음 겁니다. 첫 화면은 index.html 에서
      .active 로 켜져 있어 activateView 를 지나가지 않고, 데이터가 오기 전에
      걸면 빈 배너와 빈 이름이 들어왔다가 나중에 채워집니다. */
-  if(document.getElementById('view-home')?.classList.contains('active')) restartHomeIntro();
+  if(document.getElementById('view-home')?.classList.contains('active')) restartHomeIntro(true);
 }
 
 /* ------------------------------------------------------------
@@ -18151,7 +18326,7 @@ function initPhotoIndicator(){
    **반드시 떼야** 하므로(안 떼면 그 자리가 영영 빈 채로 남습니다) 한 곳에
    모아 두고, 실패했을 때와 아예 끝나지 않았을 때까지 세 군데서 부릅니다. */
 function revealAfterLoad(){
-  document.querySelector('#home-intro-page .home-grid')?.classList.remove('hg-hold');
+  document.getElementById('homeBundle')?.classList.remove('hm-hold');
   document.querySelector('.music-block')?.classList.remove('mb-hold');
   /* 위젯은 칸째 기다립니다 — 뮤직 하나만 가려도 그 옆에서 빈 배너와 빈 목록이
      같이 떠 있었습니다. loadState 가 renderWidgets·renderBuiltinWidgets 를 마친 뒤에

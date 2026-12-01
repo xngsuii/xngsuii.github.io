@@ -64,6 +64,8 @@ const SCALAR_KEYS = ['profile', 'siteName', 'homeIntro', 'homeBanner', 'archiveS
                      'portalGroups',
                      /* PORTAL 성분표의 'Made by' 값(예: '@xngsuii') — 글자 하나 */
                      'portalMadeBy',
+                     /* HOME 오른쪽 아래, 로그인 단추 밑의 아이디(예: '@xngsuii') — 글자 하나 */
+                     'homeHandle',
                      /* 위젯 — 켬/끔, 놓을 자리, 순서, 아이콘, 팝업 좌표.
                         직접 만든 위젯의 HTML·CSS 도 여기 들어가지만 글자뿐이라
                         작습니다. 단, 위젯 CSS 안에 data: 그림을 박으면 그건
