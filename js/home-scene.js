@@ -209,9 +209,11 @@
       for(var cc = 0; cc < cols; cc++){
         var i = r * cols + cc, b = buf.b[i];
         if(buf.z[i] > 1e8 || b <= 0.02) continue;
-        var fin = buf.m[i] === 2;
+        /* m: 1 덩어리, 2 결, 3 둘째 결(다른 색 — 붓꽃의 줄기·잎). 장면이 palM 을 주면 종류마다 다른 색 */
+        var mk = buf.m[i], fin = mk === 2 || mk === 3;
+        var P = (def.palM && def.palM[mk]) || PAL;
         // 덩어리는 진한 칸, 결(지느러미 등)은 한 단계 낮은 색 — 덩어리가 결에 묻히지 않게
-        var col = fin ? PAL[Math.min(2, (b * 3) | 0)] : PAL[Math.min(3, (b * 4) | 0)];
+        var col = fin ? P[Math.min(2, (b * 3) | 0)] : P[Math.min(3, (b * 4) | 0)];
         var px = gx + cc * cs + cs / 2 + (F ? F.ox[i] : 0), py = gy + r * cs + cs / 2 + (F ? F.oy[i] : 0);
         if(mode === 'ascii'){
           var ch;
@@ -303,12 +305,13 @@
         state.pointer.on = on;
         wake();
       };
-      cv.addEventListener('pointerenter', function(e){ if(e.pointerType !== 'touch') setPtr(e, true); });
-      cv.addEventListener('pointermove', function(e){ if(e.pointerType !== 'touch' || state.pointer.on) setPtr(e, true); });
+      cv.addEventListener('pointerenter', function(e){ if(e.pointerType !== 'touch'){ setPtr(e, true); fwd('hover', e); } });
+      cv.addEventListener('pointermove', function(e){ if(e.pointerType !== 'touch' || state.pointer.on) setPtr(e, true); if(e.pointerType !== 'touch') fwd('hover', e); });
       cv.addEventListener('pointerdown', function(e){ if(e.pointerType === 'touch') setPtr(e, true); });
-      cv.addEventListener('pointerleave', function(){ state.pointer.on = false; });
+      cv.addEventListener('pointerleave', function(e){ state.pointer.on = false; fwd('leave', e); });
       ['pointerup', 'pointercancel'].forEach(function(ev){ cv.addEventListener(ev, function(e){ if(e.pointerType === 'touch') state.pointer.on = false; }); });
-      /* 장면이 직접 다루는 누르기·끌기(def.onPointer(type, x, y, e), type = down/move/up).
+      /* 장면이 직접 다루는 누르기·끌기(def.onPointer(type, x, y, e), type = down/move/up,
+         그리고 누르지 않은 채 올려 둔 것 hover / 나간 것 leave).
          끄는 동안의 움직임과 놓기는 window 에서 받습니다 — 손이 배너 밖으로 나가도 끊기지 않게. */
       var fwd = function(type, e){
         var d = state.def;

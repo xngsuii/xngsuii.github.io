@@ -15839,7 +15839,7 @@ function normalizeLookCfg(v){
               배경 무늬(none / grid / scan). 처음엔 수족관 · 아스키 · 무늬 없음. */
            home: normalizeHomeScene(v && v.home) };
 }
-var HOME_SCENES = [ { key:'aquarium', name:'수족관' }, { key:'blackhole', name:'블랙홀' }, { key:'photo', name:'사진' } ];
+var HOME_SCENES = [ { key:'aquarium', name:'수족관' }, { key:'blackhole', name:'블랙홀' }, { key:'iris', name:'붓꽃' }, { key:'photo', name:'사진' } ];
 var HOME_STYLES = [ { key:'ascii', name:'아스키' }, { key:'halftone', name:'하프톤' } ];
 var HOME_BGS    = [ { key:'none', name:'없음' }, { key:'grid', name:'격자' }, { key:'scan', name:'스캔라인' } ];
 /* 배너 비율 — 가로형(2.6:1) / 정방형(1:1, 위아래로 늘어남). 사진에도 적용됩니다. */
