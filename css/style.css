@@ -6833,3 +6833,30 @@ body.logged-in .hm-fmt.show{display:flex;}
 /* SETTING › 본문의 '*글자* 기울임'을 끄면 별표로 만든 기울임만 바로 섭니다
    (툴바의 I 로 기울인 글자는 그대로). 별표 자체는 읽을 때 원래대로 사라집니다. */
 body.no-star-italic .af-i{font-style:normal;}
+
+/* HOME 배너 장면(js/home-scene.js) — 사진 자리를 캔버스가 채웁니다.
+   테두리 선(.hm-ln, z3)과 로그인 상자(z5) 아래, 사진 위. */
+.hm .hm-aq{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:1;touch-action:none;}
+.hm .hm-frame.hm-aq-on .intro-banner{visibility:hidden;}
+.hm.hm-hold .hm-aq{opacity:0;}
+.hm.hm-intro .hm-aq{animation:hm-fade .55s ease 1.02s both;}
+.hm.hm-outro .hm-aq{animation:hm-fade-out .22s ease both;}
+
+/* SETTING — 사진을 고르면 그리기·배경 무늬 줄은 쓰이지 않으므로 흐리게 */
+.home-scene-sub.is-off{opacity:.4;}
+
+/* SETTING › HOME 배너 — 고르는 줄 왼쪽, 미리보기 오른쪽 */
+.home-scene-wrap{display:flex;align-items:center;gap:18px;}
+.home-scene-rows{flex:1;min-width:0;}
+.home-scene-rows .disp-row:last-child{border-bottom:0;}          /* 바로 아래 '글 본문' 의 윗선과 겹쳐 두 줄이 되던 것 */
+.home-scene-prev{flex:none;position:relative;width:190px;aspect-ratio:2.6/1;background:#151515;overflow:hidden;}
+.home-scene-prev .hsp-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;}
+.home-scene-prev .hsp-photo{position:absolute;inset:0;display:none;background:var(--surface-2) center/cover no-repeat;}
+.home-scene-prev.is-photo .hsp-photo{display:block;}
+.home-scene-prev.is-photo .hsp-canvas{display:none;}
+/* '목록 사진 흑백' 줄과 설명 사이의 선 없앰 */
+.look-row{border-bottom:0;}
+@media (max-width:768px){
+  .home-scene-wrap{flex-direction:column;align-items:stretch;gap:10px;}
+  .home-scene-prev{width:100%;}
+}

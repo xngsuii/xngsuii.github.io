@@ -1406,6 +1406,9 @@ function restartHomeIntro(boot){
   const tmk = boot ? document.querySelector('.trim-marks') : null;
   if(tmk){ tmk.classList.remove('tm-intro'); void tmk.offsetWidth; tmk.classList.add('tm-intro'); }
   homeIntroTimer = setTimeout(()=>{ hm.classList.remove('hm-intro'); tmk && tmk.classList.remove('tm-intro'); }, HOME_INTRO_MS);
+  /* 수족관은 테두리가 다 그어질 무렵 파편이 흩어진 자리에서 모여들며 나타납니다(css 는 1.02s 에 드러냄) */
+  clearTimeout(restartHomeIntro._burst);
+  restartHomeIntro._burst = setTimeout(()=>{ if(window.HomeScene && HomeScene.burst) HomeScene.burst(); }, 960);
   /* 낫표는 PC 에서만 보입니다(폰은 감춤) */
   if(boot && !isMobileWidth() && typeof syncTrimToPortal === 'function'){
     trimHoldEl = hm;
@@ -1441,6 +1444,9 @@ function makeHomeGhost(){
   g.querySelectorAll('.login-sheet, [data-editonly]').forEach(e=> e.remove());
   const ti = g.querySelector('.intro-sitename'), oi = hm.querySelector('.intro-sitename');
   if(ti && oi) ti.value = oi.value;     // 복제는 입력칸의 '지금 값'을 가져오지 않습니다
+  /* 수족관 캔버스도 복제하면 빈 판이 됩니다 — 지금 그려진 그림을 옮겨 그립니다 */
+  const oc = hm.querySelector('canvas.hm-aq'), gc = g.querySelector('canvas.hm-aq');
+  if(oc && gc){ try{ gc.width = oc.width; gc.height = oc.height; gc.getContext('2d').drawImage(oc, 0, 0); }catch(_){} }
   g.classList.remove('hm-intro', 'hm-hold');
   g.classList.add('hm-ghost', 'hm-outro');
   g.style.cssText = 'position:absolute;margin:0;z-index:15;pointer-events:none;'
@@ -15541,7 +15547,66 @@ function normalizeLookCfg(v){
                         /* 형광펜 모양 — fill 칠하기(기본) / under 글자 아래 절반만 */
                         hl: t.hl === 'under' ? 'under' : 'fill',
                         /* *글자* 를 기울일지 — 끄면 별표만 사라지고 글자는 바로 섭니다 */
-                        starItalic: t.starItalic !== false } };
+                        starItalic: t.starItalic !== false },
+           /* HOME 배너 — 장면(aquarium 수족관 / photo 사진), 그리기(ascii / halftone),
+              배경 무늬(none / grid / scan). 처음엔 수족관 · 아스키 · 무늬 없음. */
+           home: normalizeHomeScene(v && v.home) };
+}
+var HOME_SCENES = [ { key:'aquarium', name:'수족관' }, { key:'photo', name:'사진' } ];
+var HOME_STYLES = [ { key:'ascii', name:'아스키' }, { key:'halftone', name:'하프톤' } ];
+var HOME_BGS    = [ { key:'none', name:'없음' }, { key:'grid', name:'격자' }, { key:'scan', name:'스캔라인' } ];
+function normalizeHomeScene(h){
+  h = h || {};
+  const pick = (list, v)=> list.some(o=> o.key === v) ? v : list[0].key;
+  return { scene: pick(HOME_SCENES, h.scene), style: pick(HOME_STYLES, h.style), bg: pick(HOME_BGS, h.bg) };
+}
+/* SETTING › DISPLAY 의 'HOME 배너' 세 줄 — 형광펜 모양과 같은 고르개(.opt-pick) */
+function renderHomeScenePicks(){
+  const rows = [ ['dispHomeScene', 'scene', HOME_SCENES], ['dispHomeStyle', 'style', HOME_STYLES], ['dispHomeBg', 'bg', HOME_BGS] ];
+  const cur = lookCfg().home;
+  rows.forEach(([id, key, list])=>{
+    const box = document.getElementById(id);
+    if(!box) return;
+    box.innerHTML = '';
+    list.forEach(o=>{
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'opt-pick' + (cur[key] === o.key ? ' active' : '');
+      b.textContent = o.name;
+      b.addEventListener('click', ()=>{
+        lookCfg().home[key] = o.key;
+        applyLookCfg(); renderHomeScenePicks();
+        if(isLoggedIn) storageSet('lookCfg', state.lookCfg);
+      });
+      box.appendChild(b);
+    });
+  });
+  /* 사진을 고르면 그리기·배경 무늬는 쓰이지 않으므로 흐리게 둡니다 */
+  document.querySelectorAll('.home-scene-sub').forEach(el=> el.classList.toggle('is-off', cur.scene === 'photo'));
+  paintHomeScenePreview();
+}
+/* 오른쪽 미리보기 — 수족관은 고른 방식·무늬로 그린 한 장면, 사진은 지금 배너 사진.
+   설정 장이 숨어 있을 때는 크기가 0 이라 그릴 수 없으므로, 보이게 되는 순간
+   ResizeObserver 가 다시 부릅니다. */
+function paintHomeScenePreview(){
+  const box = document.querySelector('.home-scene-prev');
+  if(!box) return;
+  const cur = lookCfg().home;
+  const cv = box.querySelector('.hsp-canvas'), ph = box.querySelector('.hsp-photo');
+  box.classList.toggle('is-photo', cur.scene === 'photo');
+  if(cur.scene === 'photo'){
+    const src = document.querySelector('#introBannerBox .adj-layer');
+    const cs = src ? getComputedStyle(src) : null;
+    ph.style.backgroundImage = cs ? cs.backgroundImage : '';
+    ph.style.backgroundSize = cs ? cs.backgroundSize : 'cover';
+    ph.style.backgroundPosition = cs ? cs.backgroundPosition : 'center';
+  }else if(window.HomeScene && HomeScene.snapshot){
+    HomeScene.snapshot(cv, cur);
+  }
+  if(!box._ro && window.ResizeObserver){
+    box._ro = new ResizeObserver(()=> paintHomeScenePreview());
+    box._ro.observe(box);
+  }
 }
 function lookCfg(){
   if(!state.lookCfg) state.lookCfg = normalizeLookCfg(null);
@@ -15560,6 +15625,7 @@ function applyLookCfg(){
   root.style.setProperty('--body-align', t.justify ? 'justify' : 'start');
   document.body.classList.toggle('hl-under', t.hl === 'under');
   document.body.classList.toggle('no-star-italic', t.starItalic === false);
+  if(window.HomeScene && window.HomeScene.configure) window.HomeScene.configure(lookCfg().home);
 }
 /* ---- 형광펜 모양 ----
    저장된 형광펜은 <span style="background-color:…"> 입니다. '밑줄형'은 그 색을 글자
@@ -15670,6 +15736,7 @@ function renderLookPane(){
     box.appendChild(b);
   });
   renderDispText();
+  renderHomeScenePicks();
 }
 
 /* 설정 화면을 켤 때 장들을 한꺼번에 맞춥니다 */
