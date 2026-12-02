@@ -167,7 +167,9 @@
     dim = dim || sizeCanvas(canvas);
     var def = opt.def;
     if(!dim || !def) return;
-    var W = dim.W, H = dim.H, mode = opt.mode || 'ascii', PAL = def.pal, ramp = def.ramp || RAMP;
+    var W = dim.W, H = dim.H, mode = opt.mode || 'ascii', ramp = def.ramp || RAMP;
+    /* 아스키는 글자가 가늘어 같은 색이라도 하프톤 점보다 어둡게 보입니다 — 장면이 palAscii 를 주면 그쪽 */
+    var PAL = (mode === 'ascii' && def.palAscii) || def.pal;
     var g = canvas.getContext('2d');
     g.setTransform(dim.k, 0, 0, dim.k, 0, 0);
     g.fillStyle = def.bg; g.fillRect(0, 0, W, H);
@@ -198,6 +200,8 @@
     /* 장면은 화면 좌표 (sx, sy) 를 칸 ((sx - gx) / cs, (sy - gy) / cs) 로 바꿔 씁니다 */
     var c = { buf:buf, W:W, H:H, cs:cs, gx:gx, gy:gy, t:opt.t || 0, dt:opt.dt || 0, mode:mode, snapshot:!!opt.snapshot };
     def.render(c);
+    /* 칸보다 아래에 깔 그림(블랙홀의 검은 구 등) — 칸이 그 위에 찍힙니다 */
+    if(def.underlay) def.underlay(g, c);
 
     g.font = "800 " + (cs * 1.05).toFixed(1) + "px " + FONT;
     g.textAlign = 'center'; g.textBaseline = 'middle';
@@ -259,7 +263,9 @@
   function draw(dt){
     if(!state.cv || !state.def) return;
     paint(state.cv, { def: state.def, mode: state.mode, bg: state.bg, t: state.t, dt: dt || 0,
-                      field: REDUCED ? null : state.field, pointer: state.pointer }, state.dim);
+                      field: REDUCED ? null : state.field,
+                      /* 커서 둘레 비키기·물결은 장면이 원할 때만(pointerFx:false 면 끔 — 등장 모임은 그대로) */
+                      pointer: state.def.pointerFx === false ? null : state.pointer }, state.dim);
   }
   function wake(){
     if(REDUCED){ state.dim = sizeCanvas(state.cv); draw(0); return; }   // 움직임 줄이기: 한 장면만
@@ -271,6 +277,7 @@
     loadScene(id, function(def){
       if(state.scene !== id) return;               // 그사이 다른 장면을 골랐으면 무시
       state.def = def;
+      if(state.cv) state.cv.style.cursor = def.cursor || '';
       if(state.wantBurst && !REDUCED){ state.wantBurst = false; state.field.burst = true; }
       if(state.cv){ state.dim = sizeCanvas(state.cv); draw(0); wake(); }
     });
@@ -301,6 +308,26 @@
       cv.addEventListener('pointerdown', function(e){ if(e.pointerType === 'touch') setPtr(e, true); });
       cv.addEventListener('pointerleave', function(){ state.pointer.on = false; });
       ['pointerup', 'pointercancel'].forEach(function(ev){ cv.addEventListener(ev, function(e){ if(e.pointerType === 'touch') state.pointer.on = false; }); });
+      /* 장면이 직접 다루는 누르기·끌기(def.onPointer(type, x, y, e), type = down/move/up).
+         끄는 동안의 움직임과 놓기는 window 에서 받습니다 — 손이 배너 밖으로 나가도 끊기지 않게. */
+      var fwd = function(type, e){
+        var d = state.def;
+        if(!d || !d.onPointer) return;
+        var r = cv.getBoundingClientRect(), k = cv.offsetWidth / (r.width || 1);
+        d.onPointer(type, (e.clientX - r.left) * k, (e.clientY - r.top) * k, e);
+        wake();
+      };
+      cv.addEventListener('pointerdown', function(e){
+        if(!state.def || !state.def.onPointer) return;
+        fwd('down', e);
+        var mv = function(ev){ if(ev.pointerId === e.pointerId) fwd('move', ev); };
+        var up = function(ev){
+          if(ev.pointerId !== e.pointerId) return;
+          window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
+          fwd('up', ev);
+        };
+        window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+      });
       if(window.ResizeObserver) new ResizeObserver(function(){ state.dim = sizeCanvas(cv); draw(0); wake(); }).observe(cv);
       /* HOME 으로 돌아오거나 로그인 상자가 닫히면 다시 움직이게 */
       if(window.MutationObserver){
