@@ -79,7 +79,8 @@
     if(F.rip.length > RIPPLE_MAX) F.rip.shift();
     F.lx = x; F.ly = y; F.idle = 0;
   }
-  function stepField(F, cols, rows, cs, ptr, dt){
+  /* gx, gy = 칸 격자의 시작점(0 이하 — 가운데에 맞춘 격자, paint 참고), Wr/Hr = 실제 크기 */
+  function stepField(F, cols, rows, cs, ptr, dt, gx, gy, Wr, Hr){
     var n = cols * rows, k;
     if(F.n !== n){
       F.n = n; F.ox = new Float32Array(n); F.oy = new Float32Array(n);
@@ -89,12 +90,12 @@
       for(k = 0; k < n; k++){ F.hs[k] = 0.6 + 0.8 * hash(k); F.ha[k] = (hash(k + 7919) - 0.5) * 0.9; }
       F.G = 0; F.dirty = true;
     }
-    var H = rows * cs, Wd = cols * cs, L = Math.min(H, Wd / 2.6);
+    var H = Hr, Wd = Wr, L = Math.min(H, Wd / 2.6);
     F.rip = F.rip || [];
     if(F.burst){
       F.burst = false; F.G = 1; F.gt = 0; F.gEnd = 0;
       for(k = 0; k < n; k++){
-        var cx = (k % cols) * cs + cs / 2, cy = Math.floor(k / cols) * cs + cs / 2;
+        var cx = gx + (k % cols) * cs + cs / 2, cy = gy + Math.floor(k / cols) * cs + cs / 2;
         var ang0 = Math.atan2(cy - H / 2, (cx - Wd / 2) * (H / Wd)) + (hash(k + 101) - 0.5) * 1.1;
         var ux = Math.cos(ang0), uy = Math.sin(ang0);
         // 그 방향으로 테두리를 넘는 거리 + 여유
@@ -134,7 +135,7 @@
     });
     for(var r = 0; r < rows; r++){
       for(var c = 0; c < cols; c++){
-        var i = r * cols + c, ox = 0, oy = 0, cx0 = c * cs + cs / 2, cy0 = r * cs + cs / 2;
+        var i = r * cols + c, ox = 0, oy = 0, cx0 = gx + c * cs + cs / 2, cy0 = gy + r * cs + cs / 2;
         if(he > 0){
           var hdx = cx0 - F.hx, hdy = cy0 - F.hy, hd = Math.hypot(hdx, hdy);
           if(hd < hR){
@@ -171,11 +172,15 @@
     g.setTransform(dim.k, 0, 0, dim.k, 0, 0);
     g.fillStyle = def.bg; g.fillRect(0, 0, W, H);
     var cs = Math.max(3, W / 60);                       // 칸 크기 — 폭에 비례(가로 60칸)
+    /* 칸 격자는 **가운데에 맞춥니다** — 칸 경계 하나가 늘 정가운데를 지납니다. 왼쪽 위에
+       맞추면 배너가 위아래로 늘고 줄 때(오른쪽 기둥) 가로줄이 전부 물고기 밑으로 미끄러져
+       물고기가 칸 하나씩 떨렸습니다. gx, gy 는 0 이하(맨 첫 칸이 조금 잘려 들어감). */
+    var gx = (W / 2) % cs - cs, gy = (H / 2) % cs - cs;
     if(opt.bg === 'grid'){
       // 격자 — 칸 경계마다 아주 옅은 선
       g.fillStyle = 'rgba(255,255,255,.045)';
-      for(var gx = cs; gx < W; gx += cs) g.fillRect(Math.round(gx), 0, 1 / dim.k, H);
-      for(var gy = cs; gy < H; gy += cs) g.fillRect(0, Math.round(gy), W, 1 / dim.k);
+      for(var lx = gx + cs; lx < W; lx += cs) g.fillRect(Math.round(lx), 0, 1 / dim.k, H);
+      for(var ly = gy + cs; ly < H; ly += cs) g.fillRect(0, Math.round(ly), W, 1 / dim.k);
     }else if(opt.bg === 'scan'){
       // 스캔라인 — 3px 마다 옅은 가로줄 + 7초에 한 번 위에서 아래로 지나가는 옅은 띠
       g.fillStyle = 'rgba(255,255,255,.035)';
@@ -186,11 +191,12 @@
       g.fillStyle = grd; g.fillRect(0, bandY - 14, W, 28);
     }
 
-    var cols = Math.ceil(W / cs), rows = Math.ceil(H / cs), n = cols * rows;
-    var F = opt.field ? stepField(opt.field, cols, rows, cs, opt.pointer, opt.dt || 0) : null;
+    var cols = Math.ceil((W - gx) / cs), rows = Math.ceil((H - gy) / cs), n = cols * rows;
+    var F = opt.field ? stepField(opt.field, cols, rows, cs, opt.pointer, opt.dt || 0, gx, gy, W, H) : null;
     var buf = { cols:cols, rows:rows, z:new Float32Array(n).fill(1e9), b:new Float32Array(n),
                 m:new Uint8Array(n), a:new Float32Array(n) };
-    var c = { buf:buf, W:W, H:H, cs:cs, t:opt.t || 0, dt:opt.dt || 0, mode:mode, snapshot:!!opt.snapshot };
+    /* 장면은 화면 좌표 (sx, sy) 를 칸 ((sx - gx) / cs, (sy - gy) / cs) 로 바꿔 씁니다 */
+    var c = { buf:buf, W:W, H:H, cs:cs, gx:gx, gy:gy, t:opt.t || 0, dt:opt.dt || 0, mode:mode, snapshot:!!opt.snapshot };
     def.render(c);
 
     g.font = "800 " + (cs * 1.05).toFixed(1) + "px " + FONT;
@@ -202,7 +208,7 @@
         var fin = buf.m[i] === 2;
         // 덩어리는 진한 칸, 결(지느러미 등)은 한 단계 낮은 색 — 덩어리가 결에 묻히지 않게
         var col = fin ? PAL[Math.min(2, (b * 3) | 0)] : PAL[Math.min(3, (b * 4) | 0)];
-        var px = cc * cs + cs / 2 + (F ? F.ox[i] : 0), py = r * cs + cs / 2 + (F ? F.oy[i] : 0);
+        var px = gx + cc * cs + cs / 2 + (F ? F.ox[i] : 0), py = gy + r * cs + cs / 2 + (F ? F.oy[i] : 0);
         if(mode === 'ascii'){
           var ch;
           if(fin){
@@ -235,7 +241,8 @@
     var cv = state.cv;
     if(!cv || !state.def || !cv.isConnected || !cv.offsetWidth) return false;
     var home = document.getElementById('view-home');
-    if(home && !home.classList.contains('active')) return false;
+    // HOME 안에 있을 때만 HOME 이 열려 있어야 합니다 — 오른쪽 기둥으로 옮긴 묶음은 어느 메뉴에서나 보입니다
+    if(home && home.contains(cv) && !home.classList.contains('active')) return false;
     var frame = cv.parentElement;
     if(frame && frame.classList.contains('login-open')) return false;
     return true;

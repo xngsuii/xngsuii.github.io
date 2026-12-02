@@ -6865,3 +6865,77 @@ body.no-star-italic .af-i{font-style:normal;}
 .hm.hm-square .hm-frame{aspect-ratio:1/1;}
 .home-scene-prev.is-square{width:120px;aspect-ratio:1/1;}
 @media (max-width:768px){ .home-scene-prev.is-square{width:60%;align-self:center;} }
+
+/* ---- 보기 모드의 사이드바 아래 끝 (2026-12-02) ----
+   위젯마다 아래에 16px 을 두는데(편집 모드에서 STORAGE 와 떨어지라고), 보기 모드에서는
+   STORAGE 도 MENU 도 없어서 그 16px 이 그대로 남아 위젯이 낫표 선 위로 떠 보였습니다.
+   보기 모드에서는 맨 아래 위젯의 아래 여백을 걷어 편집 모드의 MENU 줄 자리까지 내립니다. */
+body:not(.logged-in) .side-widgets > :last-child{padding-bottom:0;}
+
+/* ================= HOME 묶음 옮기기 (오른쪽 기둥) =================
+   바코드 끝의 ↗ 를 누르면 묶음 전체(타이틀·바코드·배너·소개글·로그인)가 창 오른쪽의
+   기둥(.dock-side)으로 옮겨 가고, 창은 그 폭의 절반만큼 왼쪽으로 물러나 전체가 가운데에
+   섭니다. 기둥은 왼쪽 사이드바의 거울입니다: 낫표 바깥에 있고, 낫표에서 글까지의 간격과
+   바깥 끝 여백(22px)이 왼쪽과 같습니다. PC(1101px 이상)에서만 — 좁은 화면에는 자리가 없습니다.
+   움직임은 main.js setHomeDock 이 겁니다(창 이동과 묶음 이동이 같은 곡선·같은 시간이어야
+   묶음이 제자리에서 미끄러지듯 갑니다 — DOCK_MOVE_MS 와 아래 .6s 가 짝입니다). */
+.hm-bar{display:flex;align-items:stretch;gap:2cqw;}
+.hm-code{flex:1;min-width:0;
+  background:repeating-linear-gradient(90deg,
+    var(--text) 0 1px, transparent 1px 3px, var(--text) 3px 5px, transparent 5px 6px,
+    var(--text) 6px 7px, transparent 7px 8px, var(--text) 8px 11px, transparent 11px 12px,
+    var(--text) 12px 13px, transparent 13px 15px, var(--text) 15px 16px, transparent 16px 17px,
+    var(--text) 17px 19px, transparent 19px 21px);}
+.hm-bar{background:none;}
+.hm-dock{flex:none;display:none;width:7.92cqw;height:100%;padding:0;margin:0;border:0;background:transparent;
+  color:var(--text);cursor:pointer;transition:color .16s ease;}
+.hm-dock svg{display:block;width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:.85;   /* 화면에서 약 1px — 사이트의 다른 선과 같은 굵기 */
+  stroke-linecap:butt;stroke-linejoin:miter;transition:transform .45s cubic-bezier(.4,0,.2,1);}
+.hm-dock:hover{color:var(--accent);}
+.dock-side,.hm-dock-note{display:none;}
+@media (min-width:1101px){
+  :root{--dock-w:343px;}            /* 왼쪽 여백 65(낫표 20 + 45) + 글 256 + 오른쪽 22 */
+  .hm-dock{display:block;}
+  .app-window{position:relative;left:0;transition:left .6s cubic-bezier(.4,0,.2,1), width .6s cubic-bezier(.4,0,.2,1), height .6s cubic-bezier(.4,0,.2,1);}
+  .trim-marks{transition:left .6s cubic-bezier(.4,0,.2,1), width .6s cubic-bezier(.4,0,.2,1);}
+  .trim-marks > i{transition:transform .6s cubic-bezier(.22,1,.36,1), right .6s cubic-bezier(.4,0,.2,1);}
+  html.hm-docked{--panel-w:min(1600px, 88vw - var(--dock-w), 78dvh * 5 / 3);}
+  html.hm-docked .app-window{left:calc(var(--dock-w) / -2);}
+  html.hm-docked .trim-marks{
+    width:calc((var(--panel-w) + var(--dock-w)) * var(--ui-scale) + var(--trim-gap) * 2);
+    left:calc(50% - ((var(--panel-w) + var(--dock-w)) * var(--ui-scale) + var(--trim-gap) * 2) / 2);}
+  html.hm-docked .trim-marks > .tm-tr,
+  html.hm-docked .trim-marks > .tm-br{right:calc(var(--dock-w) * var(--ui-scale));}
+  /* 기둥 — 창 오른쪽 끝에 붙어 위는 창 꼭대기, 아래는 사이드바처럼 낫표 가로선까지 */
+  .dock-side{position:absolute;left:100%;top:0;bottom:calc(var(--trim-gap) / var(--ui-scale) * -1);
+    width:var(--dock-w);box-sizing:border-box;padding:13.9px 22px 0 65px;   /* 위 13.9 = 사이드바 12.5 + 타이틀 글자 윗선을 Home 글자 윗선에 맞춘 1.4(잰 값) */
+    flex-direction:column;justify-content:center;
+    z-index:21;}   /* 패널(.main, HOME 의 흰 바탕)보다 위 — 날아가는 동안 묶음이 패널 위를 지나갑니다 */
+  html.hm-docked .dock-side,html.dock-leaving .dock-side{display:flex;}
+  /* 접힌 동안은 내용만큼(기둥이 가운데에 세웁니다), 펼치면 기둥 높이 전체 — 처음부터 100% 면 내용이
+     그 안에서 가운데로 내려가 날아오는 자리와 어긋납니다 */
+  .dock-side > .hm{width:100%;display:flex;flex-direction:column;justify-content:center;}
+  .dock-side > .hm.hm-full{height:100%;}
+  .dock-side > .hm .hm-top{flex:none;}
+  .dock-side > .hm .hm-foot{flex:none;}
+  .dock-side > .hm.hm-full .hm-frame{flex:1 1 0;min-height:0;aspect-ratio:auto;}
+  .hm-dock.turned svg{transform:rotate(180deg);}   /* ↗ → ↙, .45s 돌며 바뀝니다(main.js turnHomeDockArrow) */
+  /* 빈 HOME 한가운데의 짧은 글 */
+  html.hm-docked .hm-dock-note{display:block;}
+  .hm-dock-note{max-width:60%;margin:0 auto;font-family:var(--mono);font-size:11px;line-height:1.7;letter-spacing:.02em;
+    color:var(--text);text-align:center;white-space:pre-wrap;outline:none;min-height:1.7em;}
+  body.logged-in .hm-dock-note{min-width:12em;}
+  body.logged-in .hm-dock-note:empty:before{content:'옮겼을 때 HOME 가운데에 보일 글';color:var(--rule-soft);}
+}
+@media (prefers-reduced-motion:reduce){
+  .app-window,.trim-marks{transition:none;}
+}
+html.dock-instant .app-window,html.dock-instant .trim-marks,html.dock-instant .trim-marks > i{transition:none !important;}
+/* 빈 HOME 가운데 글 — 옮길 때는 배너가 다 늘어난 뒤에 나타나고, 돌려놓을 때는 맨 먼저 사라집니다
+   (main.js dockNote, DOCK_NOTE_MS 와 짝) */
+.hm-dock-note{transition:opacity .28s ease;}
+.hm-dock-note.hdn-off{opacity:0;}
+html.dock-instant .hm-dock svg{transition:none !important;}
+/* 묶음을 기둥에 둔 동안 HOME 은 떠오르지 않고 제자리에서 나타납니다 */
+.view.view-fade{animation:hm-fade .42s ease both;}
+@media (prefers-reduced-motion:reduce){ .view.view-fade{animation:none;} }

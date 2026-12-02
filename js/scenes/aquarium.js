@@ -121,7 +121,7 @@
   /* 물고기 한 마리를 칸 버퍼에 그립니다.
      f = {x, y, z(깊이), yaw, pitch, roll, scale, ph(헤엄 박자, 라디안), amp(헤엄 세기 0~1)}
      U = 모델 1 단위가 화면에서 몇 px 인지(배너 모양마다 다름 — layout() 참고) */
-  function drawFish(buf, f, W, H, cs, U){
+  function drawFish(buf, f, W, H, cs, U, gx, gy){
     var cyw = Math.cos(f.yaw), syw = Math.sin(f.yaw);
     var cp = Math.cos(f.pitch), sp = Math.sin(f.pitch);
     var cr = Math.cos(f.roll || 0), sr = Math.sin(f.roll || 0);
@@ -148,7 +148,7 @@
       var pr = FOCAL / (FOCAL + wz);
       var sx = W / 2 + wx * pr * U;
       var sy = H / 2 - wy * pr * U;
-      var cx = (sx / cs) | 0, cy = (sy / cs) | 0;
+      var cx = ((sx - gx) / cs) | 0, cy = ((sy - gy) / cs) | 0;
       var cols = buf.cols, rows = buf.rows;
       if(cx < 0 || cy < 0 || cx >= cols || cy >= rows) continue;
       var idx = cy * cols + cx;
@@ -190,6 +190,24 @@
   function layout(W, H){
     return H > W * 0.6 ? { swim:SWIM_SQ, U:W * 0.2 } : { swim:SWIM_WIDE, U:H * 0.42 };
   }
+  /* 배너 모양이 바뀌어도(오른쪽 기둥으로 옮겨 늘고 줄 때) 물고기가 튀지 않게 — 자리·크기를
+     새 배치로 곧장 바꾸지 않고 1초 남짓에 걸쳐 따라가게 합니다. 배너는 가운데를 기준으로
+     늘고 줄므로(캔버스 가운데가 그대로) 배치가 같으면 물고기는 화면에서 꼼짝하지 않습니다. */
+  var LIVE = null, LIVE_EASE = 3.2;     // 1/초
+  var LIVE_KEYS = ['cx', 'cy', 'rx', 'rz', 'scale'];
+  function liveLayout(W, H, dt){
+    var T = layout(W, H);
+    if(!LIVE){
+      LIVE = { U:T.U, swim:T.swim.map(function(sw){ var o = {}; for(var k in sw) o[k] = sw[k]; return o; }) };
+      return LIVE;
+    }
+    var e = dt > 0 ? 1 - Math.exp(-dt * LIVE_EASE) : 0;
+    LIVE.U += (T.U - LIVE.U) * e;
+    LIVE.swim.forEach(function(sw, i){
+      LIVE_KEYS.forEach(function(k){ sw[k] += (T.swim[i][k] - sw[k]) * e; });
+    });
+    return LIVE;
+  }
   function fishAt(sw, t){
     var w = Math.PI * 2 / LOOP_S;
     var a = (t * w + sw.phase * Math.PI * 2) * sw.dir;
@@ -215,12 +233,16 @@
   (function(){ var s = 7; var rnd = function(){ s = (s * 9301 + 49297) % 233280; return s / 233280; };
     for(var i = 0; i < 9; i++){ var b = bubbleSeed(i, rnd); b.y = rnd() * 1.1; BUBBLES.push(b); }
     BUBBLES.rnd = rnd; })();
-  function bubblesAt(dt){
+  /* 자리는 가운데에서 몇 px 위·아래인지(yc)로 들고 있습니다 — 높이에 대한 비율로 들고 있으면
+     배너가 위아래로 늘 때 방울이 함께 밀려 튑니다. */
+  function bubblesAt(dt, H){
     return BUBBLES.map(function(b, i){
-      b.y -= b.v * dt;
-      if(b.y < -0.08){ var nb = bubbleSeed(i, BUBBLES.rnd); b.x = nb.x; b.y = 1.05; b.v = nb.v; b.wob = nb.wob; }
-      var top = Math.max(0, Math.min(1, b.y * 3));       // 위로 갈수록 옅어짐
-      return { x: b.x + 0.012 * Math.sin(b.wob + b.y * 9), y: b.y, ch: b.ch, alpha: 0.2 + 0.4 * top };
+      if(b.yc === undefined) b.yc = (b.y - 0.5) * H;
+      b.yc -= b.v * H * dt;
+      if(b.yc < -H * 0.58){ var nb = bubbleSeed(i, BUBBLES.rnd); b.x = nb.x; b.yc = H * 0.55; b.v = nb.v; b.wob = nb.wob; }
+      var y = 0.5 + b.yc / H;
+      var top = Math.max(0, Math.min(1, y * 3));          // 위로 갈수록 옅어짐
+      return { x: b.x + 0.012 * Math.sin(b.wob + y * 9), y: y, ch: b.ch, alpha: 0.2 + 0.4 * top };
     });
   }
   var SNAP_BUBBLES = [{x:.12,y:.7,ch:'o',alpha:.5},{x:.15,y:.35,ch:'°',alpha:.4},{x:.86,y:.55,ch:'o',alpha:.5},{x:.5,y:.2,ch:'.',alpha:.4}];
@@ -231,15 +253,15 @@
     snapshotT: 2,                                         // 미리보기: 두 마리가 서로 다른 각도로 보이는 순간
     /* 칸 버퍼에 두 마리를 그립니다 */
     render: function(c){
-      var L = layout(c.W, c.H);
-      L.swim.forEach(function(sw){ drawFish(c.buf, fishAt(sw, c.t), c.W, c.H, c.cs, L.U); });
+      var L = c.snapshot ? layout(c.W, c.H) : liveLayout(c.W, c.H, c.dt);
+      L.swim.forEach(function(sw){ drawFish(c.buf, fishAt(sw, c.t), c.W, c.H, c.cs, L.U, c.gx, c.gy); });
     },
     /* 칸 위에 얹는 것 — 공기방울(칸에 맞춰 찍어 물고기와 같은 결로) */
     overlay: function(g, c){
       var cs = c.cs, W = c.W, H = c.H;
       g.font = "400 " + (cs * 1.1).toFixed(1) + "px " + HomeScene.util.FONT;
-      (c.snapshot ? SNAP_BUBBLES : bubblesAt(c.dt)).forEach(function(bb){
-        var bx = Math.floor(bb.x * W / cs) * cs + cs / 2, by = Math.floor(bb.y * H / cs) * cs + cs / 2;
+      (c.snapshot ? SNAP_BUBBLES : bubblesAt(c.dt, H)).forEach(function(bb){
+        var bx = c.gx + Math.floor((bb.x * W - c.gx) / cs) * cs + cs / 2, by = c.gy + Math.floor((bb.y * H - c.gy) / cs) * cs + cs / 2;
         g.fillStyle = 'rgba(255,210,168,' + (bb.alpha || 0.55).toFixed(2) + ')';
         g.fillText(bb.ch, bx, by);
       });

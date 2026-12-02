@@ -83,6 +83,7 @@ function applyEditMode(){
   document.getElementById('siteName').readOnly = !isLoggedIn;
   document.getElementById('homeIntro').contentEditable = isLoggedIn ? 'true' : 'false';
   { const h = document.getElementById('homeHandle'); if(h) h.contentEditable = isLoggedIn ? 'true' : 'false'; }
+  { const n = document.getElementById('homeDockNote'); if(n) n.contentEditable = isLoggedIn ? 'true' : 'false'; }
 
   safely('배너', ()=>{ introBannerAdj && introBannerAdj.paint(); });
   /* 보기 모드로 돌아오면 선택 줄이 남아 있으면 안 됩니다 —
@@ -265,11 +266,11 @@ postcardBtnEl.addEventListener('click', async ()=>{
 /* 그만두려면 Esc 를 누르거나 상자 바깥을 누릅니다 (따로 취소 단추는 없습니다).
    LOGIN 단추는 지금 로그인 단추이므로 바깥으로 치지 않습니다 — 안 그러면
    누르는 순간 상자가 먼저 닫혀 로그인이 되지 않습니다. */
-document.getElementById('home-intro-page').addEventListener('mousedown', (e)=>{
+['home-intro-page', 'dockSide'].forEach(id=> document.getElementById(id)?.addEventListener('mousedown', (e)=>{
   if(!loginSheetOpen()) return;
   if(e.target.closest('.ls-box') || e.target.closest('.postcard-btn')) return;
   closeLoginSheet();
-});
+}));
 document.addEventListener('keydown', (e)=>{
   if(e.key === 'Escape' && loginSheetOpen()) closeLoginSheet();
 });
@@ -834,6 +835,7 @@ async function loadState(){
   state.portalGroups = normalizePortalGroups(await storageGet('portalGroups', null));
   { const m = await storageGet('portalMadeBy', null); state.portalMadeBy = typeof m === 'string' ? m : ''; }
   { const h = await storageGet('homeHandle', null); state.homeHandle = typeof h === 'string' ? h : '@xngsuii'; }
+  { const n = await storageGet('homeDockNote', null); state.homeDockNote = typeof n === 'string' ? n : ''; }
   state.widgets = normalizeWidgets(await storageGet('widgets', null));
   state.cursors = normalizeCursors(await storageGet('cursors', null));
   state.cursorFx = normalizeCursorFx(await storageGet('cursorFx', null));
@@ -891,6 +893,7 @@ function renderAll(){
      logContentToHtml 이 줄바꿈을 <br> 로 바꿔 그대로 보여 줍니다. */
   { const hi = document.getElementById('homeIntro'); hi.innerHTML = logContentToHtml(state.homeIntro || ''); markHighlights(hi); }
   { const h = document.getElementById('homeHandle'); if(h) h.innerText = state.homeHandle || ''; }
+  { const n = document.getElementById('homeDockNote'); if(n){ n.innerHTML = logContentToHtml(state.homeDockNote || ''); markHighlights(n); } }
   renderNavSubs();
   renderPortalSub();
   renderCards();
@@ -1398,6 +1401,10 @@ function restartHomeIntro(boot){
   if(!hm) return;
   /* hm-hold 는 '아직 아무것도 없음' 표시 — 어떤 길로 들어오든 반드시 뗍니다 */
   hm.classList.remove('hm-hold');
+  /* 오른쪽 기둥에 옮겨 둔 묶음은 HOME 에 없습니다 — 처음 열 때 한 번만 그려지고, HOME 으로
+     돌아올 때는 다시 그리지 않습니다(낫표도 두르지 않습니다) */
+  const docked = !!hm.closest('#dockSide');
+  if(docked && !boot) return;
   clearTimeout(homeIntroTimer); clearTimeout(homeTrimTimer);
   hm.classList.remove('hm-intro');
   void hm.offsetWidth;          // 같은 애니메이션을 다시 걸려면 한 번 끊어야 합니다
@@ -1410,7 +1417,7 @@ function restartHomeIntro(boot){
   clearTimeout(restartHomeIntro._burst);
   restartHomeIntro._burst = setTimeout(()=>{ if(window.HomeScene && HomeScene.burst) HomeScene.burst(); }, 960);
   /* 낫표는 PC 에서만 보입니다(폰은 감춤) */
-  if(boot && !isMobileWidth() && typeof syncTrimToPortal === 'function'){
+  if(boot && !docked && !isMobileWidth() && typeof syncTrimToPortal === 'function'){
     trimHoldEl = hm;
     syncTrimToPortal(true);
     homeTrimTimer = setTimeout(()=>{ trimHoldEl = null; syncTrimToPortal(false); }, HOME_TRIM_BACK_MS);
@@ -1435,6 +1442,7 @@ function makeHomeGhost(){
   const hm = document.getElementById('homeBundle');
   const main = document.querySelector('.main');
   if(!hm || !main || !hm.offsetWidth || hm.classList.contains('hm-hold')) return null;
+  if(!hm.closest('#view-home')) return null;   // 오른쪽 기둥에 있으면 HOME 을 떠나도 그대로 보입니다
   if(matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
   if(typeof rtBootUp === 'function' && rtBootUp()) return null;   // 주소로 바로 들어오는 중(막이 덮고 있음)
   const z = uiScale(), mr = main.getBoundingClientRect(), r = hm.getBoundingClientRect();
@@ -1456,6 +1464,278 @@ function makeHomeGhost(){
   main.appendChild(g);
   return g;
 }
+
+/* ---- HOME 묶음 옮기기 (오른쪽 기둥, 2026-12-02) ----
+   바코드 끝의 ↗(#homeDockBtn)를 누르면 묶음 전체가 창 오른쪽의 기둥(#dockSide)으로 옮겨
+   가 사이드바처럼 모든 메뉴에서 보입니다. 같은 단추(↙ 로 돌아 있음)를 다시 누르면 돌아옵니다.
+   방문자도 누를 수 있고 이 기기에만 기억됩니다(localStorage 'homeDock') — 파이어스토어에
+   쓰지 않으므로 다른 사람의 화면은 바뀌지 않습니다. PC(1101px 이상)에서만 됩니다.
+   순서(주인 지정): 옮길 때는 묶음이 오른쪽으로 미끄러지며 창이 왼쪽으로 물러나고(.6s),
+   그다음 배너가 위아래로 늘어나 타이틀은 HOME 줄, 아래 글은 MENU 줄까지 갑니다(.5s).
+   돌려놓을 때는 거꾸로 배너가 먼저 줄고 그다음 묶음이 돌아옵니다.
+   묶음 이동은 FLIP 입니다: 기둥은 창과 함께 움직이므로, 창이 움직이기 '시작하는' 순간의
+   기둥 속 자리에서 원래 자리까지의 차이를 transform 으로 주고 창과 같은 곡선·같은 시간에
+   0 으로 풀면 화면 위에서는 원래 자리에서 새 자리로 곧게 갑니다.
+   DOCK_MOVE_MS 는 css 의 .app-window / .trim-marks 전환 .6s 와 짝입니다. */
+const DOCK_MOVE_MS = 600, DOCK_GROW_MS = 500;
+const DOCK_EASE = 'cubic-bezier(.4,0,.2,1)';
+const DOCK_MQ = '(min-width:1101px)';
+let homeDockBusy = false;
+function homeDockWanted(){ try{ return localStorage.getItem('homeDock') === '1'; }catch(_){ return false; } }
+function homeDockAllowed(){ return matchMedia(DOCK_MQ).matches; }
+function homeIsDocked(){ return !!document.getElementById('homeBundle')?.closest('#dockSide'); }
+function syncHomeDockBtn(){
+  const b = document.getElementById('homeDockBtn');
+  if(!b) return;
+  const on = homeIsDocked();
+  b.title = on ? 'HOME 으로 돌려놓기' : '오른쪽으로 옮기기';
+  b.setAttribute('aria-pressed', on ? 'true' : 'false');
+}
+/* 화살표 방향(↗ / ↙)은 단추의 .turned 로 돌립니다(css 가 .45s 동안 돌림).
+   **묶음을 다른 자리로 옮긴(appendChild) 뒤에** 걸어야 합니다 — 요소를 옮기면 진행 중이던
+   전환이 끊겨, 옮기기 전에 걸면 돌지 않고 띡 바뀝니다(주인 지적). */
+function turnHomeDockArrow(on){
+  const b = document.getElementById('homeDockBtn');
+  if(!b) return;
+  void b.offsetWidth;
+  b.classList.toggle('turned', on);
+}
+/* 움직임 없이 바로 놓습니다 — 처음 열 때, 화면 폭이 기준선을 넘나들 때 */
+function placeHomeDockNow(on){
+  const hm = document.getElementById('homeBundle');
+  const dock = document.getElementById('dockSide');
+  const page = document.getElementById('home-intro-page');
+  if(!hm || !dock || !page) return;
+  const root = document.documentElement;
+  root.classList.add('dock-instant');
+  root.classList.toggle('hm-docked', on);
+  hm.style.transform = ''; hm.style.transition = ''; hm.style.opacity = '';
+  if(on){ dock.appendChild(hm); hm.classList.add('hm-full'); }
+  else { page.appendChild(hm); hm.classList.remove('hm-full'); }
+  document.getElementById('homeDockBtn')?.classList.toggle('turned', on);
+  /* 가운데 글은 데이터가 온 뒤에만 보입니다(그 전에는 revealAfterLoad 가 엽니다) */
+  if(!hm.classList.contains('hm-hold')) document.getElementById('homeDockNote')?.classList.remove('hdn-off');
+  /* 처음 열 때는 설정(lookCfg)이 아직 준비되지 않았을 수 있어 실패해도 넘어갑니다 */
+  try{ fitHomeBundle(); }catch(_){ hm.style.width = ''; }
+  void hm.offsetWidth;
+  root.classList.remove('dock-instant');
+  syncHomeDockBtn();
+}
+/* 배너 칸의 높이만 늘이거나 줄입니다(가로폭은 그대로) */
+function dockGrowFrame(hm, expand){
+  return new Promise(res=>{
+    const fr = hm.querySelector('.hm-frame');
+    if(!fr){ hm.classList.toggle('hm-full', expand); res(); return; }
+    const h0 = fr.offsetHeight;
+    hm.classList.toggle('hm-full', expand);
+    const h1 = fr.offsetHeight;
+    fr.style.flex = 'none'; fr.style.aspectRatio = 'auto'; fr.style.height = h0 + 'px';
+    void fr.offsetWidth;
+    fr.style.transition = `height ${DOCK_GROW_MS}ms ${DOCK_EASE}`;
+    fr.style.height = h1 + 'px';
+    setTimeout(()=>{
+      ['flex', 'aspectRatio', 'height', 'transition'].forEach(k=> fr.style[k] = '');
+      res();
+    }, DOCK_GROW_MS + 20);
+  });
+}
+/* ---- 묶음 이동: 그림을 늘리지 않고 진짜 폭으로 ----
+   처음에는 transform 의 scale 로 크기를 맞췄는데, 그러면 이동하는 동안 글자가 '그림'으로
+   늘었다 줄었다 하다가 멈추는 순간 진짜 크기의 글자로 바뀌며 툭 튀었습니다(주인 지적).
+   지금은 프레임마다 묶음의 **진짜 폭**(style.width)을 정하고 — 묶음 안 크기는 모두 폭 비례(cqw)라
+   글자가 그 자리에서 제 크기로 다시 그려집니다 — 그 폭에서 묶음이 놓이는 자리를 잰 뒤,
+   화면 위 목표 지점(출발 → 도착을 곧게 잇는 선)과의 차이만 translate 로 메웁니다.
+   창은 CSS 전환(.6s)으로 움직이고 있어도 매번 재므로 상관없습니다.
+   도착 자리(F)는 시작 전에 전환을 끈 채 최종 상태를 한 번 만들어 재고 되돌려서 얻습니다. */
+function cubicBezier(x1, y1, x2, y2){
+  return function(x){
+    if(x <= 0) return 0;
+    if(x >= 1) return 1;
+    let t = x;
+    for(let i = 0; i < 8; i++){
+      const mt = 1 - t;
+      const cx = 3 * x1 * t * mt * mt + 3 * x2 * t * t * mt + t * t * t - x;
+      if(Math.abs(cx) < 1e-5) break;
+      const d = 3 * x1 * mt * mt + 6 * (x2 - x1) * t * mt + 3 * (1 - x2) * t * t;
+      t = Math.min(1, Math.max(0, t - cx / (d || 1e-6)));
+    }
+    const mt = 1 - t;
+    return 3 * y1 * t * mt * mt + 3 * y2 * t * t * mt + t * t * t;
+  };
+}
+const dockEase = cubicBezier(.4, 0, .2, 1);    // DOCK_EASE 와 같은 곡선
+function dockGlide(hm, r0, F){
+  return new Promise(res=>{
+    const z = uiScale();
+    const w0 = r0.width / z, w1 = F.width / z;
+    const win = document.querySelector('.app-window');
+    const t0 = performance.now();
+    let done = false;
+    hm.style.transition = 'none';
+    hm.style.transformOrigin = '0 0';
+    const place = (e)=>{
+      hm.style.transform = 'none';
+      hm.style.width = (w0 + (w1 - w0) * e).toFixed(2) + 'px';
+      const nat = hm.getBoundingClientRect();
+      const tx = r0.left + (F.left - r0.left) * e - nat.left;
+      const ty = r0.top + (F.top - r0.top) * e - nat.top;
+      hm.style.transform = `translate(${(tx / z).toFixed(2)}px, ${(ty / z).toFixed(2)}px)`;
+    };
+    const finish = ()=>{
+      if(done) return;
+      done = true;
+      place(1);
+      res();
+    };
+    const step = ()=>{
+      if(done) return;
+      const p = Math.min(1, (performance.now() - t0) / DOCK_MOVE_MS);
+      place(dockEase(p));
+      /* 창의 전환이 아직 남아 있으면 끝 자리에서 조금 더 붙잡아 둡니다(끝나자마자 놓으면 1px 튐) */
+      if(p < 1 || (win && win.getAnimations().length && performance.now() - t0 < DOCK_MOVE_MS + 200)) requestAnimationFrame(step);
+      else finish();
+    };
+    step();
+    /* 배경 탭에서는 requestAnimationFrame 이 멈추므로 끝은 시계로도 보장합니다 */
+    setTimeout(finish, DOCK_MOVE_MS + 260);
+  });
+}
+/* 전환을 끈 채로 최종 상태를 만들어 재고(fn), 원래 상태로 되돌립니다(undo). 그사이 그려지지 않습니다. */
+function dockMeasureEnd(fn, undo){
+  const root = document.documentElement;
+  root.classList.add('dock-instant');
+  const r = fn();
+  undo();
+  void document.body.offsetWidth;
+  root.classList.remove('dock-instant');
+  void document.body.offsetWidth;
+  return r;
+}
+/* 순서(주인 지정, 2026-12-03)
+     옮길 때:    묶음 이동 → 배너 확장 → **빈 HOME 가운데 글**이 나타남
+     돌려놓을 때: 가운데 글이 사라짐 → 배너 축소 → 제자리로 이동
+   묶음 안의 글자(타이틀·소개글·로그인)는 내내 그대로 보입니다 — 한 번 그것까지 감췄다가
+   주인이 '가운데 글'을 말한 것이었다고 바로잡았습니다. */
+const DOCK_NOTE_MS = 280;      // css .hm-dock-note 의 opacity .28s 와 짝
+function dockNote(show){
+  const n = document.getElementById('homeDockNote');
+  if(!n) return;
+  void n.offsetWidth;
+  n.classList.toggle('hdn-off', !show);
+}
+async function setHomeDock(on){
+  if(homeDockBusy || on === homeIsDocked() || (on && !homeDockAllowed())) return;
+  const hm = document.getElementById('homeBundle');
+  const dock = document.getElementById('dockSide');
+  const page = document.getElementById('home-intro-page');
+  if(!hm || !dock || !page) return;
+  try{ localStorage.setItem('homeDock', on ? '1' : '0'); }catch(_){}
+  if(typeof endHomeIntro === 'function') endHomeIntro();
+  closeLoginSheet(true);
+  hidePfHmFmt();
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches){ placeHomeDockNow(on); syncTrimToPortal(false); return; }
+  homeDockBusy = true;
+  const root = document.documentElement;
+  const wait = ms=> new Promise(r=> setTimeout(r, ms));
+  try{
+    if(on){
+      const r0 = hm.getBoundingClientRect();
+      const onHome = !!hm.offsetWidth;
+      document.getElementById('homeDockNote')?.classList.add('hdn-off');   // 확장이 끝난 뒤에 나타나도록 감춰 둡니다
+      hm.classList.remove('hm-full');
+      hm.style.width = '';
+      dock.appendChild(hm);
+      /* 도착 자리 — 창이 다 옮겨 간 뒤 기둥 안의 자리 */
+      const F = dockMeasureEnd(()=>{ root.classList.add('hm-docked'); return hm.getBoundingClientRect(); },
+                               ()=> root.classList.remove('hm-docked'));
+      root.classList.add('hm-docked');      // 여기서 창이 움직이기 시작합니다
+      turnHomeDockArrow(true);              // 1. 이동(화살표는 이동하며 돕니다)
+      syncHomeDockBtn();
+      if(onHome) await dockGlide(hm, r0, F);
+      else{
+        hm.style.opacity = '0'; void hm.offsetWidth;
+        hm.style.transition = `opacity ${DOCK_MOVE_MS}ms ease`; hm.style.opacity = '';
+        await wait(DOCK_MOVE_MS);
+      }
+      hm.style.transition = ''; hm.style.transform = ''; hm.style.width = '';
+      await dockGrowFrame(hm, true);       // 2. 확장
+      dockNote(true);                      // 3. 가운데 글 나타남
+      await wait(DOCK_NOTE_MS + 20);
+    }else{
+      syncHomeDockBtn();
+      turnHomeDockArrow(false);
+      dockNote(false);                     // 1. 가운데 글 사라짐
+      if(document.getElementById('view-home')?.classList.contains('active')) await wait(DOCK_NOTE_MS + 20);
+      await dockGrowFrame(hm, false);      // 2. 축소
+      /* 3. 제자리로. 돌아가는 동안에도 묶음은 **기둥 안에 둔 채** 날아갑니다 — 먼저 HOME 에 넣으면
+         HOME 의 스크롤 상자(.main)가 상자 밖에 있는 동안 묶음을 잘라 내서 사라졌다 나타나 보였습니다.
+         기둥은 .dock-leaving 으로 이동이 끝날 때까지 보이게 둡니다. 도착 자리는 묶음을 HOME 에
+         넣고 창도 제자리로 돌린 최종 상태에서 잽니다. */
+      const rD = hm.getBoundingClientRect();
+      const F = dockMeasureEnd(()=>{
+        root.classList.remove('hm-docked');
+        page.appendChild(hm);
+        fitHomeBundle();
+        return hm.getBoundingClientRect();
+      }, ()=>{
+        dock.appendChild(hm);
+        hm.style.width = '';
+        root.classList.add('hm-docked');
+      });
+      root.classList.add('dock-leaving');
+      root.classList.remove('hm-docked');   // 여기서 창이 돌아가기 시작합니다
+      syncHomeDockBtn();
+      if(F.width && rD.width) await dockGlide(hm, rD, F);
+      else{
+        /* 다른 메뉴에 있으면 HOME 이 안 보이므로 기둥에서 스르르 사라지고 HOME 에 놓입니다 */
+        hm.style.transition = `opacity ${DOCK_MOVE_MS}ms ease`;
+        hm.style.opacity = '0';
+        await wait(DOCK_MOVE_MS);
+      }
+      hm.style.transition = 'none';
+      page.appendChild(hm);
+      hm.style.transform = ''; hm.style.opacity = ''; hm.style.width = '';
+      root.classList.remove('dock-leaving');
+      fitHomeBundle();
+      void hm.offsetWidth;
+      hm.style.transition = '';
+    }
+  }finally{
+    homeDockBusy = false;
+    syncHomeDockBtn();
+    syncTrimToPortal(false);
+  }
+}
+function hidePfHmFmt(){ document.getElementById('hmFmt')?.classList.remove('show'); }
+(function initHomeDock(){
+  const btn = document.getElementById('homeDockBtn');
+  if(!btn) return;
+  btn.addEventListener('click', e=>{ e.stopPropagation(); setHomeDock(!homeIsDocked()); });
+  if(homeDockWanted() && homeDockAllowed()) placeHomeDockNow(true);
+  syncHomeDockBtn();
+  /* 화면 폭이 기준선을 넘나들면 움직임 없이 다시 놓습니다(좁은 화면에서는 늘 HOME 에) */
+  matchMedia(DOCK_MQ).addEventListener('change', ()=>{
+    if(homeDockBusy) return;
+    const want = homeDockWanted() && homeDockAllowed();
+    if(want !== homeIsDocked()) placeHomeDockNow(want);
+  });
+  /* 빈 HOME 의 짧은 글 — 줄바꿈 됨, Esc 는 되돌림, 떠날 때 저장(편집 모드만) */
+  const note = document.getElementById('homeDockNote');
+  if(note){
+    note.addEventListener('keydown', e=>{
+      if(e.key === 'Escape'){ note.innerHTML = logContentToHtml(state.homeDockNote || ''); note.blur(); }
+    });
+    /* 소개글처럼 꾸밈(굵게·색·형광펜)을 담으려고 HTML 로 저장합니다 — 꾸미기 막대(#hmFmt)를 함께 씁니다 */
+    note.addEventListener('blur', ()=>{
+      if(!isLoggedIn) return;
+      const html = note.innerText.trim() ? note.innerHTML : '';
+      if(!html) note.innerHTML = '';
+      if(html === (state.homeDockNote || '')) return;
+      state.homeDockNote = html;
+      storageSet('homeDockNote', html);
+    });
+  }
+})();
 
 function activateView(view){
   const el = document.getElementById('view-' + view);
@@ -1481,13 +1761,16 @@ function activateView(view){
      가리켜서, 그 자리에서 게시를 누르면 엉뚱한 글에 저장될 수 있었습니다. */
   if(view !== 'archive-detail' && typeof arcEditing === 'function' && arcEditing()) endArcEditing();
   const changed = !el.classList.contains('active');
-  document.querySelectorAll('.view').forEach(v=> v.classList.remove('active', 'view-enter'));
+  document.querySelectorAll('.view').forEach(v=> v.classList.remove('active', 'view-enter', 'view-fade'));
   el.classList.add('active');
   if(!changed){ if(ghost) ghost.remove(); return; }
+  /* 묶음을 오른쪽 기둥에 둔 동안의 HOME 은 가운데 글 하나뿐이라, 떠오르지 않고 제자리에서
+     스르르 나타납니다(주인 요청) */
+  const enterCls = (view === 'home' && typeof homeIsDocked === 'function' && homeIsDocked()) ? 'view-fade' : 'view-enter';
   const enter = ()=>{
-    el.classList.add('view-enter');
+    el.classList.add(enterCls);
     clearTimeout(viewEnterTimer);
-    viewEnterTimer = setTimeout(()=> el.classList.remove('view-enter'), VIEW_ENTER_MS);
+    viewEnterTimer = setTimeout(()=> el.classList.remove(enterCls), VIEW_ENTER_MS);
   };
   if(ghost){
     homeOutroGhost = ghost;
@@ -3309,7 +3592,9 @@ document.getElementById('homeIntro').addEventListener('blur', e=>{
    (HEX 칸에 커서가 들어가 선택이 바뀌어도) 닫지 않습니다. */
 (function initHomeFmt(){
   const bar = document.getElementById('hmFmt');
-  const ed  = document.getElementById('homeIntro');
+  /* 소개글과 '옮겼을 때 HOME 가운데 글' 두 칸이 같은 막대를 씁니다 — 고른 글이 들어 있는 칸이 ed */
+  const eds = ['homeIntro', 'homeDockNote'].map(id=> document.getElementById(id)).filter(Boolean);
+  let ed = eds[0];
   if(!bar || !ed) return;
   const hide = ()=> bar.classList.remove('show');
   const place = ()=>{
@@ -3318,7 +3603,9 @@ document.getElementById('homeIntro').addEventListener('blur', e=>{
     const sel = window.getSelection();
     if(!sel || !sel.rangeCount || sel.isCollapsed){ hide(); return; }
     const r = sel.getRangeAt(0);
-    if(!ed.contains(r.commonAncestorContainer)){ hide(); return; }
+    const hit = eds.find(x=> x.contains(r.commonAncestorContainer));
+    if(!hit){ hide(); return; }
+    ed = hit;
     const rect = r.getBoundingClientRect();
     if(!rect.width && !rect.height){ hide(); return; }
     bar.classList.add('show');
@@ -3349,7 +3636,7 @@ document.getElementById('homeIntro').addEventListener('blur', e=>{
   /* 바깥을 누르면 닫습니다(색 창 안은 예외) */
   document.addEventListener('mousedown', e=>{
     if(!bar.classList.contains('show')) return;
-    if(e.target.closest('#hmFmt') || e.target.closest('#homeIntro')) return;
+    if(e.target.closest('#hmFmt') || e.target.closest('#homeIntro') || e.target.closest('#homeDockNote')) return;
     hide();
   });
 })();
@@ -15579,6 +15866,7 @@ function fitHomeBundle(){
     page._fitRo.observe(page);
   }
   if(hm.style.width) hm.style.width = '';
+  if(hm.closest('#dockSide')) return;          // 기둥 안에서는 기둥 폭을 그대로 씁니다
   if(!sq || !page || !page.clientHeight) return;
   const ps = getComputedStyle(page);
   const avail = page.clientHeight - parseFloat(ps.paddingTop) - parseFloat(ps.paddingBottom)
@@ -18428,6 +18716,8 @@ function initPhotoIndicator(){
    모아 두고, 실패했을 때와 아예 끝나지 않았을 때까지 세 군데서 부릅니다. */
 function revealAfterLoad(){
   document.getElementById('homeBundle')?.classList.remove('hm-hold');
+  /* HOME 가운데 글도 데이터가 온 뒤에 스르르 — 그 전에 보이면 빈 칸 안내('옮겼을 때 …')가 번쩍입니다 */
+  document.getElementById('homeDockNote')?.classList.remove('hdn-off');
   document.querySelector('.music-block')?.classList.remove('mb-hold');
   /* 위젯은 칸째 기다립니다 — 뮤직 하나만 가려도 그 옆에서 빈 배너와 빈 목록이
      같이 떠 있었습니다. loadState 가 renderWidgets·renderBuiltinWidgets 를 마친 뒤에
