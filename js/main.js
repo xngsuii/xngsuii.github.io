@@ -15555,14 +15555,46 @@ function normalizeLookCfg(v){
 var HOME_SCENES = [ { key:'aquarium', name:'수족관' }, { key:'photo', name:'사진' } ];
 var HOME_STYLES = [ { key:'ascii', name:'아스키' }, { key:'halftone', name:'하프톤' } ];
 var HOME_BGS    = [ { key:'none', name:'없음' }, { key:'grid', name:'격자' }, { key:'scan', name:'스캔라인' } ];
+/* 배너 비율 — 가로형(2.6:1) / 정방형(1:1, 위아래로 늘어남). 사진에도 적용됩니다. */
+var HOME_SHAPES = [ { key:'wide', name:'가로형' }, { key:'square', name:'정방형' } ];
 function normalizeHomeScene(h){
   h = h || {};
   const pick = (list, v)=> list.some(o=> o.key === v) ? v : list[0].key;
-  return { scene: pick(HOME_SCENES, h.scene), style: pick(HOME_STYLES, h.style), bg: pick(HOME_BGS, h.bg) };
+  return { scene: pick(HOME_SCENES, h.scene), style: pick(HOME_STYLES, h.style), bg: pick(HOME_BGS, h.bg),
+           shape: pick(HOME_SHAPES, h.shape) };
+}
+/* 정방형이면 묶음이 세로로 길어져 패널을 넘을 수 있습니다. 넘을 때만 묶음 폭을 줄여
+   높이에 맞추고(낫표가 두를 간격 HM_TRIM_GAP 까지 남겨서), 넘지 않으면 그대로 둡니다.
+   묶음 안의 크기는 거의 다 폭 비례(cqw)라 높이도 폭에 비례하므로, 비율대로 한 번 줄이고
+   남은 오차를 한 번 더 잡습니다. HOME 이 숨어 있으면(높이 0) 재지 않고, 보이게 될 때
+   ResizeObserver 가 다시 부릅니다. */
+function fitHomeBundle(){
+  const hm = document.getElementById('homeBundle');
+  if(!hm) return;
+  const sq = lookCfg().home.shape === 'square';
+  hm.classList.toggle('hm-square', sq);
+  const page = hm.parentElement;
+  if(page && !page._fitRo && window.ResizeObserver){
+    page._fitRo = new ResizeObserver(()=> fitHomeBundle());
+    page._fitRo.observe(page);
+  }
+  if(hm.style.width) hm.style.width = '';
+  if(!sq || !page || !page.clientHeight) return;
+  const ps = getComputedStyle(page);
+  const avail = page.clientHeight - parseFloat(ps.paddingTop) - parseFloat(ps.paddingBottom)
+              - 2 * HM_TRIM_GAP / uiScale() - 4;
+  if(avail <= 0) return;
+  let h = hm.offsetHeight;
+  if(h <= avail) return;
+  let w = hm.offsetWidth * avail / h;
+  hm.style.width = w.toFixed(1) + 'px';
+  h = hm.offsetHeight;
+  if(h > avail) hm.style.width = (w * avail / h).toFixed(1) + 'px';
 }
 /* SETTING › DISPLAY 의 'HOME 배너' 세 줄 — 형광펜 모양과 같은 고르개(.opt-pick) */
 function renderHomeScenePicks(){
-  const rows = [ ['dispHomeScene', 'scene', HOME_SCENES], ['dispHomeStyle', 'style', HOME_STYLES], ['dispHomeBg', 'bg', HOME_BGS] ];
+  const rows = [ ['dispHomeScene', 'scene', HOME_SCENES], ['dispHomeShape', 'shape', HOME_SHAPES],
+                 ['dispHomeStyle', 'style', HOME_STYLES], ['dispHomeBg', 'bg', HOME_BGS] ];
   const cur = lookCfg().home;
   rows.forEach(([id, key, list])=>{
     const box = document.getElementById(id);
@@ -15594,6 +15626,7 @@ function paintHomeScenePreview(){
   const cur = lookCfg().home;
   const cv = box.querySelector('.hsp-canvas'), ph = box.querySelector('.hsp-photo');
   box.classList.toggle('is-photo', cur.scene === 'photo');
+  box.classList.toggle('is-square', cur.shape === 'square');
   if(cur.scene === 'photo'){
     const src = document.querySelector('#introBannerBox .adj-layer');
     const cs = src ? getComputedStyle(src) : null;
@@ -15625,6 +15658,7 @@ function applyLookCfg(){
   root.style.setProperty('--body-align', t.justify ? 'justify' : 'start');
   document.body.classList.toggle('hl-under', t.hl === 'under');
   document.body.classList.toggle('no-star-italic', t.starItalic === false);
+  fitHomeBundle();
   if(window.HomeScene && window.HomeScene.configure) window.HomeScene.configure(lookCfg().home);
 }
 /* ---- 형광펜 모양 ----

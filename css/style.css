@@ -6781,7 +6781,7 @@ body.logged-in .hm-handle:empty:before{content:'@아이디';color:var(--rule-sof
   .hm.hm-intro .hm-wipe,.hm.hm-intro .hm-ln,.hm.hm-intro .intro-banner{animation:none;}
 }
 @media (max-width:768px){
-  .hm{width:100%;}
+  .hm{width:80%;}
 }
 /* 로그인 상자는 배너 칸(비율 2.3:1) 안에 들어가야 하므로 예전 엽서 칸보다 촘촘하게 */
 .hm .ls-box{padding:0 6cqw;}
@@ -6860,3 +6860,8 @@ body.no-star-italic .af-i{font-style:normal;}
   .home-scene-wrap{flex-direction:column;align-items:stretch;gap:10px;}
   .home-scene-prev{width:100%;}
 }
+
+/* HOME 배너 정방형 — 위아래로 늘어납니다. 패널 높이를 넘으면 fitHomeBundle 이 묶음 폭을 줄입니다. */
+.hm.hm-square .hm-frame{aspect-ratio:1/1;}
+.home-scene-prev.is-square{width:120px;aspect-ratio:1/1;}
+@media (max-width:768px){ .home-scene-prev.is-square{width:60%;align-self:center;} }
