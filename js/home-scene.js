@@ -173,7 +173,9 @@
     var g = canvas.getContext('2d');
     g.setTransform(dim.k, 0, 0, dim.k, 0, 0);
     g.fillStyle = def.bg; g.fillRect(0, 0, W, H);
-    var cs = Math.max(3, W / 60);                       // 칸 크기 — 폭에 비례(가로 60칸)
+    /* 칸 크기 — 폭에 비례(기본 가로 60칸). 세밀한 장면은 def.cells 로 칸을 더 잘게(우주인),
+       def.minCell 은 아주 좁은 배너에서도 지킬 가장 작은 칸(px) */
+    var cs = Math.max(def.minCell || 3, W / ((mode === 'ascii' && def.cellsAscii) || def.cells || 60));
     /* 칸 격자는 **가운데에 맞춥니다** — 칸 경계 하나가 늘 정가운데를 지납니다. 왼쪽 위에
        맞추면 배너가 위아래로 늘고 줄 때(오른쪽 기둥) 가로줄이 전부 물고기 밑으로 미끄러져
        물고기가 칸 하나씩 떨렸습니다. gx, gy 는 0 이하(맨 첫 칸이 조금 잘려 들어감). */
