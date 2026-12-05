@@ -5611,6 +5611,21 @@ function decorateContent(el){
   applyHtmlEmbeds(el, false);
   buildTocs(el);        // 제목(.md-h)이 다 만들어진 뒤라야 목차를 셀 수 있습니다
   markHighlights(el);   // 형광펜 '밑줄형'이 쓸 색(--hl)을 옮겨 적습니다
+  el.querySelectorAll('.copy-box').forEach(paintCbCount);   // 복사 칸 왼쪽 아래 글자 수
+}
+/* 복사 칸의 글자 수 — 버튼줄(오른쪽 아래)과 균형을 맞추려고 왼쪽 아래에 둡니다(주인 요청).
+   복사되는 글(copyBoxText)을 그대로 세므로 SWITCH 로 바뀐 글이면 바뀐 글의 수입니다.
+   줄바꿈은 세지 않고 띄어쓰기는 셉니다. 화면용이라 저장되지 않습니다(읽는 화면에서만 그림). */
+function paintCbCount(box){
+  let el = box.querySelector(':scope > .cb-count');
+  if(!el){
+    el = document.createElement('span');
+    el.className = 'cb-count';
+    el.setAttribute('contenteditable', 'false');
+    box.appendChild(el);
+  }
+  const n = [...copyBoxText(box).replace(/\n/g, '')].length;
+  el.textContent = n.toLocaleString('ko-KR') + '자';
 }
 
 /* ============================================================
@@ -6082,7 +6097,10 @@ function cbNodeText(el){
   let out = '';
   el.childNodes.forEach(n=>{
     if(n.nodeType === 3) out += n.data;
-    else if(n.nodeType === 1) out += (n.tagName === 'BR') ? '\n' : cbNodeText(n);
+    else if(n.nodeType === 1){
+      if(n.classList.contains('cb-sw-n')) return;   // 치환 단어의 각주 숫자는 화면용 — 복사하지 않습니다
+      out += (n.tagName === 'BR') ? '\n' : cbNodeText(n);
+    }
   });
   return out;
 }
@@ -6100,6 +6118,275 @@ function copyBoxText(box){
   });
   return parts.join('\n');
 }
+
+/* ---- 복사 칸 치환 (OOC) ----
+   복사 칸마다 단어 쌍을 둘 수 있습니다(예: NPC ⇄ PC). ⇄ 를 누르면 그 칸 안에서 두 단어가
+   서로 바뀌고, 다시 누르면 돌아옵니다. **저장된 글은 바뀌지 않습니다** — 보이는 글과
+   복사되는 글만 바뀌고, 바꿔 둔 상태는 칸마다 이 기기에만 기억합니다(글 id + 몇 번째 칸).
+   쌍은 칸 자신의 data-swap 속성(JSON [[a,b],…])에 저장되므로 칸을 옮기거나 지우면 함께
+   따라갑니다. OOC 에서만 씁니다(주인 결정). */
+var CB_SWAP_KEY = 'cbSwapOn';
+var CB_SWAP_CATS = ['ooc', 'nai'];   // 치환을 쓰는 ARCHIVE 분류: OOC · PROMPT
+var CB_SWAP_ICON = '<svg class="cb-sw-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.5h11M10.5 2.5l3 3-3 3M13.5 10.5h-11M5.5 7.5l-3 3 3 3"/></svg>';
+var CB_X_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+var CB_PLUS_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>';
+function cbPairs(box){
+  let a;
+  try{ a = JSON.parse(box.getAttribute('data-swap') || '[]'); }catch(_){ a = []; }
+  if(!Array.isArray(a)) return [];
+  return a.filter(p=> Array.isArray(p) && p.length === 2 && typeof p[0] === 'string' && typeof p[1] === 'string')
+    .map(p=> [p[0].trim(), p[1].trim()]).filter(p=> p[0] && p[1] && p[0] !== p[1]);
+}
+function cbSwapMap(pairs){
+  const m = new Map();
+  pairs.forEach(([a, b])=>{ if(!m.has(a)) m.set(a, b); if(!m.has(b)) m.set(b, a); });
+  return m;
+}
+/* 긴 단어부터 — 'PC' 가 'NPC' 의 일부를 먼저 잡지 않게 */
+function cbSwapRe(map){
+  const ws = [...map.keys()].sort((x, y)=> y.length - x.length);
+  if(!ws.length) return null;
+  return new RegExp(ws.map(w=> w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g');
+}
+/* 한 번에 훑어 바꿉니다 — a→b 를 한 뒤 b→a 를 하면 전부 a 로 돌아옵니다 */
+function swapText(str, pairs){
+  const map = cbSwapMap(pairs), re = cbSwapRe(map);
+  return re ? String(str).replace(re, m=> map.get(m)) : String(str);
+}
+function cbSwapStore(){ try{ return JSON.parse(localStorage.getItem(CB_SWAP_KEY) || '{}') || {}; }catch(_){ return {}; } }
+function cbSwapIsOn(id, bi){ return !!cbSwapStore()[id + ':' + bi]; }
+function cbSwapSet(id, bi, on){
+  const st = cbSwapStore(), k = id + ':' + bi;
+  if(on) st[k] = 1; else delete st[k];
+  try{ localStorage.setItem(CB_SWAP_KEY, JSON.stringify(st)); }catch(_){}
+}
+function cbPairsText(pairs, on){
+  return pairs.map(([a, b])=> on ? b + ' ⇄ ' + a : a + ' ⇄ ' + b).join(' · ');
+}
+/* 읽는 화면: 제목 아래에 'NPC ⇄ PC', 칸 아래 COPY 왼쪽에 ⇄ 단추. 칸 안의 일치하는
+   단어에는 점선 밑줄을 긋습니다. 화면용으로만 만들고 저장된 글은 건드리지 않습니다. */
+function decorateSwaps(root, item){
+  if(!root || !item || !CB_SWAP_CATS.includes(item.category || 'ooc')) return;
+  root.querySelectorAll('.copy-box').forEach((box, bi)=>{
+    const pairs = cbPairs(box);
+    if(!pairs.length) return;
+    const map = cbSwapMap(pairs), re = cbSwapRe(map);
+    /* 자리 번호 — 쌍마다 1·2, 3·4 … 본문의 단어에는 각주처럼 그 자리의 번호를 답니다.
+       번호는 **자리**를 가리키므로 바꿔도 그대로이고, 위의 표시가 '1 PC ⇄ 2 NPC' 처럼
+       지금 그 자리에 든 단어를 보여 줍니다. */
+    const num = new Map();
+    pairs.forEach(([a, b], i)=>{ if(!num.has(a)) num.set(a, 2 * i + 1); if(!num.has(b)) num.set(b, 2 * i + 2); });
+    let on = cbSwapIsOn(item.id, bi);
+    box.querySelectorAll('.cb-body').forEach(body=>{
+      const tw = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      const nodes = []; let n;
+      while((n = tw.nextNode())) nodes.push(n);
+      nodes.forEach(t=>{
+        const str = t.data;
+        re.lastIndex = 0;
+        if(!re.test(str)) return;
+        re.lastIndex = 0;
+        const frag = document.createDocumentFragment();
+        let last = 0, m;
+        while((m = re.exec(str))){
+          if(m.index > last) frag.appendChild(document.createTextNode(str.slice(last, m.index)));
+          const sp = document.createElement('span');
+          sp.className = 'cb-sw';
+          sp.dataset.a = m[0];
+          sp.dataset.b = map.get(m[0]);
+          sp.innerHTML = `<span class="cb-sw-t">${escapeHtml(m[0])}</span><sup class="cb-sw-n">${num.get(m[0])}</sup>`;
+          frag.appendChild(sp);
+          last = m.index + m[0].length;
+        }
+        if(last < str.length) frag.appendChild(document.createTextNode(str.slice(last)));
+        t.parentNode.replaceChild(frag, t);
+      });
+    });
+    const info = document.createElement('div');
+    info.className = 'cb-swapinfo';
+    const title = box.querySelector(':scope > .cb-title');
+    if(title) title.after(info); else box.prepend(info);
+    const acts = document.createElement('div');
+    acts.className = 'cb-actions';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'cb-swap';
+    btn.innerHTML = '<span class="cb-swap-l">SWITCH</span>' + CB_SWAP_ICON;
+    acts.appendChild(btn);
+    const copy = box.querySelector(':scope > .cb-copy');
+    if(copy) acts.appendChild(copy);
+    box.appendChild(acts);
+    const paint = ()=>{
+      info.innerHTML = pairs.map(([a, b], i)=>{
+        const x = on ? b : a, y = on ? a : b;
+        return `<span class="cb-swi-n">${2 * i + 1}</span><span class="cb-swi-w">${escapeHtml(x)}</span>${CB_SWAP_ICON}`
+          + `<span class="cb-swi-n">${2 * i + 2}</span><span class="cb-swi-w">${escapeHtml(y)}</span>`;
+      }).join('<span class="cb-swi-sep">·</span>');
+      btn.classList.toggle('on', on);
+      btn.title = (on ? '원래대로 · ' : '바꾸기 · ') + cbPairsText(pairs, false);
+      box.querySelectorAll('.cb-sw').forEach(sp=>{ sp.querySelector('.cb-sw-t').textContent = on ? sp.dataset.b : sp.dataset.a; });
+      paintCbCount(box);
+    };
+    paint();
+    btn.addEventListener('mousedown', (e)=> e.preventDefault());
+    btn.addEventListener('click', (e)=>{
+      e.preventDefault(); e.stopPropagation();
+      on = !on;
+      cbSwapSet(item.id, bi, on);
+      paint();
+    });
+  });
+}
+/* 글쓰기 화면: 복사 칸 제목 아래에 단어 쌍 입력칸. contenteditable="false" 라 본문처럼
+   지워지거나 쪼개지지 않고, editorHtml 이 저장 전에 통째로 버립니다(값은 적을 때마다
+   칸의 data-swap 에 옮겨 둡니다 — HTML 상자의 data-html 과 같은 방식). */
+function cbSwapEditRow(a, b){
+  return `<div class="cbse-row"><input class="cbse-a" type="text" placeholder="단어 1" value="${escapeHtml(a)}">${CB_SWAP_ICON}`
+    + `<input class="cbse-b" type="text" placeholder="단어 2" value="${escapeHtml(b)}">`
+    + `<button type="button" class="cbse-del" title="이 쌍 지우기">${CB_X_ICON}</button></div>`;
+}
+function mountSwapEdits(editor){
+  if(!editor) return;
+  /* 붙여넣기 등으로 생긴 여분·떠돌이 입력줄은 버립니다 */
+  editor.querySelectorAll('.cb-swapedit').forEach(w=>{
+    const box = w.parentElement;
+    if(!box || !box.classList.contains('copy-box') || box.querySelector(':scope > .cb-swapedit') !== w) w.remove();
+  });
+  editor.querySelectorAll('.copy-box').forEach(box=>{
+    if(box.querySelector(':scope > .cb-swapedit')) return;
+    const pairs = cbPairs(box);
+    const w = document.createElement('div');
+    w.className = 'cb-swapedit';
+    w.setAttribute('contenteditable', 'false');
+    w.innerHTML = `<span class="cbse-lab">치환</span><div class="cbse-rows">`
+      + (pairs.length ? pairs : [['', '']]).map(pp=> cbSwapEditRow(pp[0], pp[1])).join('')
+      + `</div><button type="button" class="cbse-add" title="쌍 추가">${CB_PLUS_ICON}</button>`;
+    const title = box.querySelector(':scope > .cb-title');
+    if(title) title.after(w); else box.prepend(w);
+  });
+}
+function cbSwapEditSync(w){
+  const box = w && w.closest('.copy-box');
+  if(!box) return;
+  const pairs = [...w.querySelectorAll('.cbse-row')]
+    .map(r=> [r.querySelector('.cbse-a').value.trim(), r.querySelector('.cbse-b').value.trim()])
+    .filter(pp=> pp[0] && pp[1] && pp[0] !== pp[1]);
+  if(pairs.length) box.setAttribute('data-swap', JSON.stringify(pairs));
+  else box.removeAttribute('data-swap');
+}
+/* 글쓰기 화면의 일치 표시 — CSS Custom Highlight 로 칠하므로 본문 DOM 은 건드리지
+   않습니다(편집 중인 글에 span 을 넣으면 커서가 튀고 저장 글에 섞입니다).
+   지원하지 않는 브라우저에서는 표시만 없습니다. */
+function refreshSwapHighlights(editor){
+  if(!(window.CSS && CSS.highlights && window.Highlight)) return;
+  if(!editor || !editor.classList.contains('cb-swap-ed')){ CSS.highlights.delete('cb-swap'); return; }
+  const ranges = [];
+  editor.querySelectorAll('.copy-box').forEach(box=>{
+    const pairs = cbPairs(box);
+    if(!pairs.length) return;
+    const re = cbSwapRe(cbSwapMap(pairs));
+    box.querySelectorAll('.cb-body').forEach(body=>{
+      const tw = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      let t, m;
+      while((t = tw.nextNode())){
+        re.lastIndex = 0;
+        while((m = re.exec(t.data))){
+          const r = document.createRange();
+          r.setStart(t, m.index); r.setEnd(t, m.index + m[0].length);
+          ranges.push(r);
+        }
+      }
+    });
+  });
+  if(ranges.length) CSS.highlights.set('cb-swap', new Highlight(...ranges));
+  else CSS.highlights.delete('cb-swap');
+}
+function syncSwapEditMode(){
+  const ed = document.getElementById('arcContentEditor');
+  const cat = document.getElementById('arcCategoryInput');
+  if(!ed) return;
+  const on = !!(cat && CB_SWAP_CATS.includes(cat.value)) && !!arcDetailEl()?.classList.contains('arcd-editing');
+  ed.classList.toggle('cb-swap-ed', on);
+  if(on) mountSwapEdits(ed);
+  refreshSwapHighlights(ed);
+}
+(function initSwapEditor(){
+  const ed = document.getElementById('arcContentEditor');
+  if(!ed) return;
+  const inW = (e)=> e.target instanceof Element && e.target.closest('.cb-swapedit');
+  /* 입력칸의 키·입력은 본문 편집기의 처리(지우기·엔터·붙여넣기 정리…)로 가지 않게
+     편집기에서 먼저(capture) 막습니다. 글자가 들어가는 기본 동작은 그대로입니다. */
+  ['keydown', 'keypress', 'keyup', 'beforeinput', 'paste', 'cut', 'copy', 'drop', 'compositionstart', 'compositionend'].forEach(t=>{
+    ed.addEventListener(t, (e)=>{
+      if(!inW(e)) return;
+      e.stopPropagation();
+      if(t === 'keydown' && e.key === 'Enter') e.preventDefault();
+    }, true);
+  });
+  ed.addEventListener('input', (e)=>{
+    const w = inW(e);
+    if(!w) return;
+    e.stopPropagation();
+    cbSwapEditSync(w);
+    refreshSwapHighlights(ed);
+  }, true);
+  ed.addEventListener('mousedown', (e)=>{
+    if(e.target instanceof Element && e.target.closest('.cbse-add, .cbse-del')) e.preventDefault();
+  }, true);
+  ed.addEventListener('click', (e)=>{
+    const w = inW(e);
+    if(!w) return;
+    const add = e.target.closest('.cbse-add'), del = e.target.closest('.cbse-del');
+    if(!add && !del) return;
+    e.preventDefault(); e.stopPropagation();
+    const rows = w.querySelector('.cbse-rows');
+    if(add){
+      rows.insertAdjacentHTML('beforeend', cbSwapEditRow('', ''));
+      rows.lastElementChild.querySelector('input').focus({ preventScroll:true });
+    }else{
+      del.closest('.cbse-row').remove();
+      if(!rows.querySelector('.cbse-row')) rows.insertAdjacentHTML('beforeend', cbSwapEditRow('', ''));
+    }
+    cbSwapEditSync(w);
+    refreshSwapHighlights(ed);
+  }, true);
+  /* 본문 맨 앞의 Backspace / 제목 맨 끝의 Delete — 그 사이에 입력줄이 있어 브라우저가
+     입력줄(편집 불가 덩어리)을 지워 버립니다. 대신 제목·본문 사이로 커서만 옮깁니다. */
+  ed.addEventListener('keydown', (e)=>{
+    if(e.key !== 'Backspace' && e.key !== 'Delete') return;
+    const sel = window.getSelection();
+    if(!sel.rangeCount || !sel.getRangeAt(0).collapsed) return;
+    const range = sel.getRangeAt(0);
+    const el = range.startContainer.nodeType === 3 ? range.startContainer.parentElement : range.startContainer;
+    const field = el && el.closest && el.closest(e.key === 'Backspace' ? '.cb-body' : '.cb-title');
+    if(!field) return;
+    const box = field.closest('.copy-box');
+    if(!box || !box.querySelector(':scope > .cb-swapedit')) return;
+    const probe = document.createRange();
+    probe.selectNodeContents(field);
+    if(e.key === 'Backspace'){
+      if(field !== box.querySelector(':scope > .cb-body')) return;
+      probe.setEnd(range.startContainer, range.startOffset);
+    }else probe.setStart(range.startContainer, range.startOffset);
+    if(probe.toString().length || probe.cloneContents().querySelector('img,hr,br')) return;
+    e.preventDefault();
+    const to = e.key === 'Backspace' ? box.querySelector(':scope > .cb-title') : box.querySelector(':scope > .cb-body');
+    if(!to) return;
+    const r2 = document.createRange();
+    r2.selectNodeContents(to); r2.collapse(e.key !== 'Backspace');
+    sel.removeAllRanges(); sel.addRange(r2);
+  }, true);
+  let tm = 0;
+  ed.addEventListener('input', ()=>{
+    clearTimeout(tm);
+    tm = setTimeout(()=>{
+      if(!ed.classList.contains('cb-swap-ed')) return;
+      mountSwapEdits(ed);
+      refreshSwapHighlights(ed);
+    }, 150);
+  });
+  document.getElementById('arcCategoryInput')?.addEventListener('change', syncSwapEditMode);
+})();
 
 /* 본문은 열 때마다 새로 그려지므로 문서에 한 번만 걸어둡니다 */
 function initContentBlocks(){
@@ -6728,6 +7015,8 @@ function editorHtml(editorId){
     b.classList.remove('he-showcode');
     b.innerHTML = '';
   });
+  /* 복사 칸 치환 입력줄 — 값은 이미 칸의 data-swap 에 있습니다 */
+  copy.querySelectorAll('.cb-swapedit').forEach(w=> w.remove());
   /* 목차도 표시 하나만 남깁니다 — 목록은 그릴 때마다 새로 만듭니다(buildTocs) */
   copy.querySelectorAll('.toc-box').forEach(b=>{
     b.className = 'toc-box';
@@ -11282,6 +11571,7 @@ function exitArcEdit(){
   clearImgSelection();   // 고른 사진 표시와 단추줄이 남지 않게
   arcEditBaseline = null;
   arcDetailEl()?.classList.remove('arcd-editing');
+  if(typeof syncSwapEditMode === 'function') syncSwapEditMode();
 }
 /* 화면을 옮길 때 부르는 '완전 종료' — 수정 모드를 끄는 것에 더해 무엇을
    고치던 중이었는지도 잊습니다. exitArcEdit 만으로는 editingArcId 가 남아,
@@ -11490,6 +11780,7 @@ async function enterArcEdit(existingItem){
   applyHtmlEmbeds(editorEl, true);   /* 저장된 HTML 상자에 탭·코드 칸을 세웁니다 */
   paintTocEditing(editorEl);         /* 목차 표시에 '게시하면 채워져요' 안내를 세웁니다 */
   markHighlights(editorEl);
+  syncSwapEditMode();                /* OOC 글이면 복사 칸마다 치환 입력줄 */
   arcAttachments = existingItem && existingItem.files ? existingItem.files.slice() : [];
   renderArcAttachList();
   arcEditBaseline = arcEditSnapshot();
@@ -11554,7 +11845,7 @@ document.getElementById('arcHlColor')?.addEventListener('input', (e)=>{
 
 initBlockquoteKeys('arcContentEditor');
 /* 구분선 삽입 (LOG 편집기와 같은 방식) */
-document.getElementById('arcCopyBoxBtn')?.addEventListener('click', ()=> insertCopyBox('arcContentEditor'));
+document.getElementById('arcCopyBoxBtn')?.addEventListener('click', ()=>{ insertCopyBox('arcContentEditor'); syncSwapEditMode(); });
 document.getElementById('arcTocBtn')?.addEventListener('click', ()=> insertToc('arcContentEditor'));
 const arcHtmlBtn = document.getElementById('arcHtmlBtn');
 if(arcHtmlBtn){
@@ -12281,7 +12572,7 @@ function openArcView(item){
     tagEl.onclick = (e)=>{ const b = e.target.closest('.arcd-tag'); if(b) searchArcTag(b.dataset.tag, item.category || 'ooc'); };
   }
   const viewEl = document.getElementById('arcViewContent');
-  const paintBody = ()=>{ viewEl.innerHTML = imgUrl(item.content); decorateContent(viewEl); };
+  const paintBody = ()=>{ viewEl.innerHTML = imgUrl(item.content); decorateContent(viewEl); decorateSwaps(viewEl, item); };
   paintBody();
   whenImgArrives(item.content, viewEl, paintBody);
   updateArcPinBtn(item);
@@ -12372,7 +12663,8 @@ function filterArchiveItems(items){
     if(day && dateKeyOf(item) !== day) return false;
     if(!q) return true;
     if(tagQ){
-      if(!tagQ.length) return true;
+      /* '#' 만 적으면 태그가 하나도 없는 글을 찾습니다(주인 요청) */
+      if(!tagQ.length) return !normTags(item.tags).length;
       const tg = normTags(item.tags).map(t=>t.toLowerCase());
       return tagQ.every(w=>tg.some(t=>t.includes(w)));
     }
@@ -12428,7 +12720,7 @@ function filterArchiveItems(items){
       : `M${L} ${T} H${cx - TAIL_W} L${cx} ${T - TAIL_H} L${cx + TAIL_W} ${T} H${R} V${B} H${L} Z`;
     svg.setAttribute('width', w); svg.setAttribute('height', h);
     svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
-    svg.querySelector('path').setAttribute('d', d);
+    svg.querySelectorAll('path').forEach(pa=> pa.setAttribute('d', d));
   };
   const paint = ()=>{
     const list = arcTagCounts(currentArchiveCategory);
@@ -12437,7 +12729,9 @@ function filterArchiveItems(items){
        꼬리는 SVG 입니다: 바탕색으로 칠한 삼각형이 상자의 윗선을 1px 넘게 덮고, 두 빗변만
        선을 긋습니다. 예전의 45° 돌린 네모는 90% 배율에서 반 픽셀 자리에 놓여 상자 선과
        꼬리 사이에 틈이 보였습니다(주인 지적). */
-    pop.innerHTML = '<svg class="sf-tag-shape" aria-hidden="true"><path/></svg>'
+    /* 그림자는 필터가 아니라 같은 모양을 한 번 더(옅게, 조금 아래로) 그린 것입니다 —
+       폰 사파리에서 drop-shadow 필터는 말풍선을 닫아도 화면에 남았습니다(주인 지적 두 번). */
+    pop.innerHTML = '<svg class="sf-tag-shape" aria-hidden="true"><path class="sf-sh2"/><path class="sf-sh"/><path class="sf-fg"/></svg>'
       + '<div class="sf-tag-list">' + (list.length
       ? list.map(o=>`<button type="button" class="sf-tag${cur.includes(o.name.toLowerCase())?' on':''}" data-tag="${escapeHtml(o.name)}">#${escapeHtml(o.name)}</button>`).join('')
       : '<div class="sf-tag-empty">아직 태그가 없어요</div>') + '</div>';
@@ -13035,6 +13329,9 @@ function oocPlainText(el){
 /* 카드 미리보기 글 — 줄바꿈을 빼고 한 줄로 이어 보여줍니다(LOG 카드와 같은 방식, 주인 요청).
    복사는 원문 그대로입니다. */
 function oocPreview(t){ return String(t || '').replace(/\s*\n\s*/g, ' ').trim(); }
+/* 카드에 보일/복사할 글 — 그 칸을 바꿔 둔 상태면 바뀐 글 */
+function oocSegOn(item, seg){ return !!(seg.pairs && seg.pairs.length && cbSwapIsOn(item.id, seg.bi)); }
+function oocSegText(item, seg){ return oocSegOn(item, seg) ? swapText(seg.text, seg.pairs) : seg.text; }
 function oocSegments(item){
   const html = item.content || '';
   const key = item.id + ':' + html.length + ':' + html.slice(-40);
@@ -13044,18 +13341,19 @@ function oocSegments(item){
   const tpl = document.createElement('template');
   tpl.innerHTML = html;
   const d = tpl.content;
-  let segs = [...d.querySelectorAll('.copy-box')].map(b=>({
+  let segs = [...d.querySelectorAll('.copy-box')].map((b, bi)=>({
     title: (b.querySelector('.cb-title')?.textContent || '').trim(),
-    text: copyBoxText(b)
+    text: copyBoxText(b),
+    pairs: cbPairs(b), bi
   })).filter(s=> s.text.trim() || s.title);
   if(!segs.length){
     const t = oocPlainText(d);
     const re = /```[^\n]*\n?([\s\S]*?)```/g;
     let m;
-    while((m = re.exec(t))) if(m[1].trim()) segs.push({ title:'', text:m[1].replace(/\n$/, '') });
-    if(!segs.length && t) segs = [{ title:'', text:t }];
+    while((m = re.exec(t))) if(m[1].trim()) segs.push({ title:'', text:m[1].replace(/\n$/, ''), pairs:[] });
+    if(!segs.length && t) segs = [{ title:'', text:t, pairs:[] }];
   }
-  if(!segs.length) segs = [{ title:'', text:'' }];
+  if(!segs.length) segs = [{ title:'', text:'', pairs:[] }];
   oocSegCache.set(key, segs);
   return segs;
 }
@@ -13089,7 +13387,8 @@ function renderOocCards(wrap, items, pageItems, start, displayNo, allFolder, tot
   pageItems.forEach((item, i)=>{
     const lockedF = allFolder ? arcLockedFolderOf(item) : null;
     const checked = arcSelectedIds.has(item.id);
-    const segs = lockedF ? [{ title:'', text:'' }] : oocSegments(item);
+    const segs = lockedF ? [{ title:'', text:'', pairs:[] }] : oocSegments(item);
+    const hasSwap = !lockedF && segs.some(sg=> sg.pairs && sg.pairs.length);
     const k = Math.min(oocSegIdx.get(item.id) || 0, segs.length - 1);
     const seg = segs[k];
     /* 부제목이 없으면 그 줄을 비워 두지 않고 내용이 한 줄 더(4줄) 보입니다(주인 요청) */
@@ -13105,11 +13404,12 @@ function renderOocCards(wrap, items, pageItems, start, displayNo, allFolder, tot
       + `<i class="oocd-sp oocd-sp1"></i>`
       + `<div class="oocd-sub">${escapeHtml(item.subtitle || '')}</div>`
       + `<i class="oocd-sp oocd-sp2"></i>`
-      + `<div class="oocd-body">${lockedF ? '' : (seg.title ? `<b class="oocd-bt">${escapeHtml(seg.title)}</b>` : '') + escapeHtml(oocPreview(seg.text))}</div>`
+      + `<div class="oocd-body">${lockedF ? '' : (seg.title ? `<b class="oocd-bt">${escapeHtml(seg.title)}</b>` : '') + escapeHtml(oocPreview(oocSegText(item, seg)))}</div>`
       + `<i class="oocd-sp oocd-sp3"></i>`
       + `<div class="oocd-ft"><span class="oocd-date">${escapeHtml(item.date || '')}</span>`
       + `<span class="oocd-tags">${lockedF ? '' : tagLinksHtml(item.tags)}</span>`
       + (segs.length > 1 ? `<span class="oocd-pg"><button type="button" class="oocd-pbtn" data-d="-1" aria-label="이전">‹</button><span class="oocd-pn">${k+1} / ${segs.length}</span><button type="button" class="oocd-pbtn" data-d="1" aria-label="다음">›</button></span>` : '')
+      + (hasSwap ? `<button type="button" class="oocd-swap${oocSegOn(item, seg)?' on':''}"${seg.pairs && seg.pairs.length ? '' : ' style="display:none"'} title="${escapeHtml(seg.pairs && seg.pairs.length ? cbPairsText(seg.pairs, false) : '')}">${CB_SWAP_ICON}</button>` : '')
       + (lockedF ? '' : `<button type="button" class="oocd-copy" title="복사"></button>`)
       + `</div></article>`;
   });
@@ -13123,7 +13423,14 @@ function renderOocCards(wrap, items, pageItems, start, displayNo, allFolder, tot
       const k = Math.min(oocSegIdx.get(item.id) || 0, segs.length - 1);
       const seg = segs[k];
       const body = card.querySelector('.oocd-body');
-      if(body) body.innerHTML = (seg.title ? `<b class="oocd-bt">${escapeHtml(seg.title)}</b>` : '') + escapeHtml(oocPreview(seg.text));
+      if(body) body.innerHTML = (seg.title ? `<b class="oocd-bt">${escapeHtml(seg.title)}</b>` : '') + escapeHtml(oocPreview(oocSegText(item, seg)));
+      const sw = card.querySelector('.oocd-swap');
+      if(sw){
+        const has = !!(seg.pairs && seg.pairs.length);
+        sw.style.display = has ? '' : 'none';
+        sw.classList.toggle('on', oocSegOn(item, seg));
+        sw.title = has ? cbPairsText(seg.pairs, false) : '';
+      }
       const pn = card.querySelector('.oocd-pn');
       if(pn) pn.textContent = (k + 1) + ' / ' + segs.length;
     };
@@ -13172,12 +13479,20 @@ function renderOocCards(wrap, items, pageItems, start, displayNo, allFolder, tot
         step(Number(pb.dataset.d));
         return;
       }
+      const swb = e.target.closest('.oocd-swap');
+      if(swb){
+        e.stopPropagation();
+        const segs = oocSegments(item);
+        const seg = segs[Math.min(oocSegIdx.get(item.id) || 0, segs.length - 1)];
+        if(seg.pairs && seg.pairs.length){ cbSwapSet(item.id, seg.bi, !oocSegOn(item, seg)); paint(); }
+        return;
+      }
       const cp = e.target.closest('.oocd-copy');
       if(cp){
         e.stopPropagation();
         const segs = oocSegments(item);
         const seg = segs[Math.min(oocSegIdx.get(item.id) || 0, segs.length - 1)];
-        const ok = await copyText(seg.text);
+        const ok = await copyText(oocSegText(item, seg));
         clearTimeout(cp._t);
         cp.classList.remove('done', 'fail');
         cp.classList.add(ok ? 'done' : 'fail');
@@ -15815,7 +16130,7 @@ function initLockPane(){
 const LOOK_GRAY_KEYS = ['pair', 'oc', 'prompt', 'review'];
 /* 글 본문의 줄간격(배수)·자간(px)·문단 간격(px). 기본값은 지금까지의 값 그대로라
    한 번도 건드리지 않으면 아무것도 달라지지 않습니다. 범위는 화면의 막대와 같습니다. */
-const TEXT_DEFAULT = { lh:1.6, ls:0, gap:4, justify:false, hl:'fill', starItalic:true };
+const TEXT_DEFAULT = { lh:1.6, ls:0, gap:4, justify:false, hl:'fill', starItalic:true, cbFont:'pixel' };
 const HL_STYLES = [ { key:'fill', name:'칠하기' }, { key:'under', name:'밑줄형' } ];
 const TEXT_RANGE   = { lh:[1.2, 2.4], ls:[-1, 2], gap:[0, 20] };
 function normalizeLookCfg(v){
@@ -15834,7 +16149,9 @@ function normalizeLookCfg(v){
                         /* 형광펜 모양 — fill 칠하기(기본) / under 글자 아래 절반만 */
                         hl: t.hl === 'under' ? 'under' : 'fill',
                         /* *글자* 를 기울일지 — 끄면 별표만 사라지고 글자는 바로 섭니다 */
-                        starItalic: t.starItalic !== false },
+                        starItalic: t.starItalic !== false,
+                        /* 복사 칸 글꼴 — pixel 도트(Galmuri11, 기본) / plain 본문과 같은 Pretendard */
+                        cbFont: t.cbFont === 'plain' ? 'plain' : 'pixel' },
            /* HOME 배너 — 장면(aquarium 수족관 / photo 사진), 그리기(ascii / halftone),
               배경 무늬(none / grid / scan). 처음엔 수족관 · 아스키 · 무늬 없음. */
            home: normalizeHomeScene(v && v.home) };
@@ -15946,6 +16263,7 @@ function applyLookCfg(){
   root.style.setProperty('--body-align', t.justify ? 'justify' : 'start');
   document.body.classList.toggle('hl-under', t.hl === 'under');
   document.body.classList.toggle('no-star-italic', t.starItalic === false);
+  document.body.classList.toggle('cb-plain', t.cbFont === 'plain');
   fitHomeBundle();
   if(window.HomeScene && window.HomeScene.configure) window.HomeScene.configure(lookCfg().home);
 }
@@ -15998,6 +16316,8 @@ function paintDispNums(){
     si.textContent = t.starItalic !== false ? '켬' : '끔';
     si.classList.toggle('wg-chip-on', t.starItalic !== false);
   }
+  const cf = document.getElementById('dispCbFont');
+  if(cf) cf.textContent = t.cbFont === 'plain' ? '기본' : '도트';
 }
 function renderDispText(){
   const t = lookCfg().text;
@@ -16006,6 +16326,8 @@ function renderDispText(){
   paintDispNums();
   renderHlPicks();
   markHighlights(document.querySelector('.disp-prev'));
+  const cbPrev = document.querySelector('.disp-prev-cb .copy-box');
+  if(cbPrev) paintCbCount(cbPrev);   // 복사 칸 미리보기에도 글자 수
 }
 /* 막대를 미는 동안에는 화면만 바꾸고(input), 손을 떼면 저장합니다(change) —
    위젯 DESIGN 의 그림자 농도와 같은 방식입니다. */
@@ -16029,10 +16351,15 @@ function initDispText(){
     applyLookCfg(); paintDispNums();
     if(isLoggedIn) storageSet('lookCfg', state.lookCfg);
   });
+  document.getElementById('dispCbFont')?.addEventListener('click', ()=>{
+    lookCfg().text.cbFont = lookCfg().text.cbFont === 'plain' ? 'pixel' : 'plain';
+    applyLookCfg(); paintDispNums();
+    if(isLoggedIn) storageSet('lookCfg', state.lookCfg);
+  });
   document.getElementById('dispReset')?.addEventListener('click', ()=>{
     /* 형광펜 모양·별표 기울임은 간격이 아니라서 '기본으로'가 건드리지 않습니다 */
-    const hl = lookCfg().text.hl, starItalic = lookCfg().text.starItalic;
-    lookCfg().text = Object.assign({}, TEXT_DEFAULT, { hl, starItalic });
+    const hl = lookCfg().text.hl, starItalic = lookCfg().text.starItalic, cbFont = lookCfg().text.cbFont;
+    lookCfg().text = Object.assign({}, TEXT_DEFAULT, { hl, starItalic, cbFont });
     applyLookCfg(); renderDispText();
     if(isLoggedIn) storageSet('lookCfg', state.lookCfg);
   });

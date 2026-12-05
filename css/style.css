@@ -1916,6 +1916,12 @@
   .disp-n{min-width:42px;}
   .disp-reset-row{padding:10px 2px 0;}
   .disp-prev-wrap{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px;}
+  /* 복사 칸 미리보기 — 글꼴 설정을 바로 보여 줍니다. 칸 아래 버튼줄(글자 수 · COPY) 자리만큼
+     아래 여백을 두고, 칸 자체의 위아래 바깥 여백은 뺍니다 */
+  .disp-prev-tag2{margin-top:10px;}
+  .mg-pane .disp-prev.disp-prev-cb,
+  body.logged-in .mg-pane .disp-prev.disp-prev-cb{padding-bottom:48px;}
+  .disp-prev-cb > .copy-box{margin:0;}
   /* 미리보기는 편집 칸이 아니므로 편집 모드의 테두리 대신 옅은 점선 틀만 둡니다 */
   /* .mg-pane 을 앞에 붙여 한 단 무겁게 씁니다 — 미리보기는 글 본문 규칙을 빌려 입느라
      .arc-view-content 이기도 한데, 편집 모드의 `body.logged-in .arc-view-content{padding:0}`
@@ -2239,6 +2245,8 @@
   /* 이 칸은 라벨만 담습니다 (본문 글 없음) */
   .oc-info-main .pd-desc-box{flex:none;overflow:visible;}
   .oc-label-box .meta-container{margin-bottom:0;}
+  /* OC 라벨은 이름과 내용 사이를 조금 더 띄웁니다(PAIR 는 그대로, 주인 요청) */
+  .oc-label-box .meta-row{gap:14px;}
   /* 이름은 서브타이틀처럼 상자 없이 바탕 위에 바로 올립니다 (OC·PAIR 공통) */
   .oc-info-main .pd-name-input, .pd-info-col .pd-name-input,
   body.logged-in .oc-info-main .pd-name-input,
@@ -3432,6 +3440,11 @@
     font-family:'Galmuri11','Pretendard Variable',monospace;}
   /* 접기 안에 들어갔을 때는 코드블록과 같은 만큼 들여씁니다 */
   .fold-block > .copy-box{margin-left:20px;}
+  /* SETTING › 본문 › 복사 칸 글꼴 '기본' — 사이트 전체. 도트 글꼴은 그리지 않으므로 Galmuri11 은
+     내려받지도 않습니다. 본문(12.5px)보다 조금 작게 두어 칸 안의 글이라는 느낌은 남깁니다 */
+  body.cb-plain .copy-box{font-family:var(--mono);}
+  body.cb-plain .copy-box .cb-title,
+  body.cb-plain .copy-box .cb-body{font-size:12px;}
 
   /* 제목 앞의 ▪ 은 글자가 아니라 그린 네모입니다 — 글자로 넣으면 지워지거나
      복사될 수 있고, 서체마다 크기가 달라집니다. */
@@ -3485,7 +3498,9 @@
      hover(흰색)·DONE(흰색)에서 따로 색을 정할 필요가 없습니다.
      복사가 되면 .done 이 붙어 강조색으로 꽉 차고 체크로 바뀝니다 — 예전에는
      글자만 '복사됨'으로 바뀌어 됐는지 안 됐는지 잘 안 보였습니다(주인 지적). */
-  .cb-copy{position:absolute;top:100%;left:50%;transform:translateX(-50%);margin-top:9px;
+  /* 칸 오른쪽 아래 — 버튼 오른쪽 끝이 칸의 오른쪽 모서리 선과 맞습니다. 치환(SWITCH)이 있으면
+     그 왼쪽에 붙으므로 COPY 자리는 언제나 같습니다(주인 요청, 가운데에서 옮김) */
+  .cb-copy{position:absolute;top:100%;right:0;margin-top:9px;
     display:inline-flex;align-items:center;gap:5px;
     font-family:var(--mono);font-size:0;font-weight:500;letter-spacing:.06em;
     line-height:1;padding:6px 12px;border:1px solid var(--rule-soft);border-radius:0;
@@ -3872,6 +3887,9 @@
   /* 양쪽 정렬도 같은 상자들에는 번지지 않게 — 위 줄이 text-align 까지 함께 막습니다.
      가운데·오른쪽 정렬 단추로 정한 줄은 그 줄에 직접 적힌 값이라 이 설정보다 셉니다. */
   body.logged-in .profile-view-text{border:1px solid var(--border);border-radius:0;padding:8px;}
+  /* ARCHIVE 글쓰기 칸은 LOG 처럼 테두리 없이 — 선만 투명하게 두어 칸 크기와 사진 단추줄
+     자리(30px)는 그대로입니다(주인 요청) */
+  body.logged-in .arcd-editing .arc-detail-col > .arc-editor{border-color:transparent;}
   .pd-profile-divider{height:1px;background:#f0b89a;margin:8px 0 10px;}
   /* 말풍선: 인덱스 탭(INFO/GALLERY/LOG)과 동일한 오렌지 #EF3921 + 흰 글자 */
   .meta-row{display:flex;align-items:baseline;gap:8px;padding:2px 0;font-size:11px;line-height:1.4;}
@@ -6666,8 +6684,12 @@ body.logged-in .arcd-tag-entry{border:0;padding:0;}
   background:transparent;border:0;border-radius:0;z-index:40;}
 /* 상자+꼬리 한 덩어리 SVG(main.js drawShape) — 선·바탕·그림자를 모두 이것이 그립니다 */
 .archive-search .sf-tag-shape{position:absolute;top:0;left:0;overflow:visible;display:block;
-  pointer-events:none;filter:drop-shadow(0 6px 9px rgba(0,0,0,.08));}
-.archive-search .sf-tag-shape path{fill:var(--bg);stroke:#4d4d4d;stroke-width:1;stroke-linejoin:miter;}
+  pointer-events:none;}
+/* 그림자 — filter:drop-shadow 대신 같은 모양 두 겹(폰 사파리에서 필터 그림자가 닫힌 뒤에도
+   남았습니다). 흐림이 없는 대신 두 겹으로 가장자리를 무릅니다 */
+.archive-search .sf-tag-shape .sf-sh{fill:rgba(0,0,0,.05);stroke:none;transform:translate(0,3px);}
+.archive-search .sf-tag-shape .sf-sh2{fill:rgba(0,0,0,.035);stroke:none;transform:translate(0,6px);}
+.archive-search .sf-tag-shape .sf-fg{fill:var(--bg);stroke:#4d4d4d;stroke-width:1;stroke-linejoin:miter;}
 .archive-search .sf-tag-list{position:relative;}
 .archive-search .sf-tag-pop.open{display:block;}
 .archive-search .sf-tag-list{display:flex;flex-wrap:wrap;gap:9px 14px;align-content:flex-start;
@@ -6939,3 +6961,65 @@ html.dock-instant .hm-dock svg{transition:none !important;}
 /* 묶음을 기둥에 둔 동안 HOME 은 떠오르지 않고 제자리에서 나타납니다 */
 .view.view-fade{animation:hm-fade .42s ease both;}
 @media (prefers-reduced-motion:reduce){ .view.view-fade{animation:none;} }
+
+/* ===== 복사 칸 치환 (OOC) — main.js decorateSwaps / mountSwapEdits ===== */
+.cb-sw-ico{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-width:1.4;
+  stroke-linecap:round;stroke-linejoin:round;}
+.copy-box .cb-swapinfo{display:flex;flex-wrap:wrap;align-items:center;gap:3px 6px;margin:-3px 0 8px;
+  font-family:var(--mono);font-size:10px;line-height:1.5;color:var(--text-muted);}
+.cb-swapinfo .cb-sw-ico{width:10px;height:10px;}
+.cb-swapinfo .cb-swi-sep{margin:0 2px;opacity:.6;}
+.copy-box .cb-sw-t{text-decoration:underline dotted var(--accent);text-decoration-thickness:1px;
+  text-underline-offset:3px;}
+/* 각주 숫자 — 본문 줄 높이를 밀어 올리지 않게 line-height:0 */
+.copy-box .cb-sw-n{margin-left:1px;font-family:var(--mono);font-size:8px;line-height:0;
+  vertical-align:super;color:var(--accent);font-variation-settings:'wght' 600;user-select:none;-webkit-user-select:none;}
+.cb-swapinfo .cb-swi-n{margin-right:-3px;font-size:8.5px;color:var(--accent);font-variation-settings:'wght' 600;}
+/* 왼쪽 아래 글자 수 — 버튼과 같은 높이에서 세로 가운데. 높이는 버튼과 짝(데스크톱 25 / 폰 35) */
+.copy-box > .cb-count{position:absolute;top:100%;left:0;margin-top:9px;height:25px;
+  display:flex;align-items:center;font-family:var(--mono);font-size:10px;letter-spacing:.04em;
+  font-variant-numeric:tabular-nums;color:var(--text-muted);user-select:none;-webkit-user-select:none;}
+.cb-actions{position:absolute;top:100%;right:0;margin-top:9px;
+  display:flex;align-items:stretch;gap:4px;}
+.cb-actions > .cb-copy{position:static;transform:none;margin-top:0;}
+.cb-swap{display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:0 12px;
+  font-family:var(--mono);font-size:0;font-weight:500;letter-spacing:.06em;line-height:1;
+  border:1px solid var(--rule-soft);border-radius:0;background:var(--bg);color:var(--text-muted);
+  cursor:pointer;transition:background .16s ease,color .16s ease,border-color .16s ease;}
+.cb-swap:hover{background:var(--text);border-color:var(--text);color:#fff;}
+.cb-swap.on{border-color:var(--accent);color:var(--accent);}
+.cb-swap.on:hover{background:var(--accent);border-color:var(--accent);color:#fff;}
+.cb-swap .cb-swap-l{font-size:10px;}
+.oocd-swap{flex:none;display:inline-flex;align-items:center;justify-content:center;align-self:stretch;
+  padding:0 7px;border:1px solid var(--rule-soft);border-radius:0;background:var(--bg);
+  color:var(--text-muted);cursor:pointer;transition:background .16s ease,color .16s ease,border-color .16s ease;}
+.oocd-swap:hover{background:var(--text);border-color:var(--text);color:#fff;}
+.oocd-swap.on{border-color:var(--accent);color:var(--accent);}
+.oocd-swap.on:hover{background:var(--accent);border-color:var(--accent);color:#fff;}
+.oocd-ft .oocd-swap + .oocd-copy{margin-left:-6px;}
+/* 글쓰기 화면의 입력줄 — OOC 일 때만 */
+.cb-swapedit{display:none;}
+#arcContentEditor.cb-swap-ed .cb-swapedit{display:flex;align-items:flex-start;gap:8px;margin:-2px 0 9px;
+  font-family:var(--mono);user-select:none;-webkit-user-select:none;}
+.cbse-lab{flex:none;font-size:10px;line-height:24px;color:var(--text-muted);}
+.cbse-rows{display:flex;flex-direction:column;gap:4px;min-width:0;}
+.cbse-row{display:flex;align-items:center;gap:6px;}
+.cbse-row .cb-sw-ico{color:var(--text-muted);}
+.cbse-row input{width:112px;height:24px;margin:0;padding:0 6px;box-sizing:border-box;
+  border:1px solid var(--rule-soft);border-radius:0;background:var(--bg);color:var(--text);
+  font-family:var(--mono);font-size:11px;outline:none;user-select:text;-webkit-user-select:text;}
+.cbse-row input:focus{border-color:var(--text);}
+.cbse-del,.cbse-add{flex:none;width:24px;height:24px;padding:0;border:none;background:none;cursor:pointer;
+  display:inline-flex;align-items:center;justify-content:center;color:var(--text-muted);transition:color .15s ease;}
+.cbse-del:hover,.cbse-add:hover{color:var(--accent);}
+.cbse-del svg,.cbse-add svg{width:10px;height:10px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;}
+::highlight(cb-swap){background-color:rgba(239,57,33,.16);}
+@media (max-width:768px){
+  .cb-swap{padding:0 18px;}
+  .copy-box > .cb-count{height:35px;font-size:11px;}
+  .cb-swap .cb-swap-l{font-size:11px;}
+  #arcContentEditor.cb-swap-ed .cb-swapedit{gap:6px;}
+  .cbse-rows{flex:1;}
+  .cbse-row input{flex:1;width:auto;min-width:0;height:32px;}
+  .cbse-del,.cbse-add,.cbse-lab{height:32px;line-height:32px;}
+}
