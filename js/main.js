@@ -3928,6 +3928,219 @@ document.getElementById('clUrl')?.addEventListener('keydown', (e)=>{
 });
 
 /* ============================================================
+   본문 링크 (ARCHIVE·LOG·메모·자유 서술 공용, 2026-12-06)
+   ============================================================
+   툴바의 🔗 하나로 합니다.
+   - 글자를 골라 누르면 주소만 묻고 그 글자를 링크로 감쌉니다(안의 서식은 그대로).
+   - 아무것도 고르지 않고 누르면 이름과 주소를 묻습니다. 이름을 비우면 주소가
+     그대로 글자가 됩니다.
+   - 이미 걸린 링크 안에서 누르면 그 링크를 고치거나 풀 수 있습니다.
+   - 주소는 홈 카드 링크와 같은 검사(normalizeCardLink): http·https 만.
+   - 링크 글자를 Backspace·Delete 로 한 글자라도 지우면 링크가 풀립니다
+     (initLinkBreakKeys).
+   창이 떠 있는 동안 편집기의 선택이 풀리므로, 누르는 순간의 구간을 복사해
+   두었다가 창을 닫을 때 되돌립니다(사진·코드 삽입과 같은 방법). */
+let plState = null;   // {editor, range, anchor, save, done}
+function linkAround(node, editor){
+  while(node && node !== editor){
+    if(node.nodeType === 1 && node.tagName === 'A') return node;
+    node = node.parentNode;
+  }
+  return null;
+}
+function linkInRange(range, editor){
+  const a = linkAround(range.startContainer, editor) || linkAround(range.endContainer, editor);
+  if(a) return a;
+  return null;
+}
+function openPostLink(editorId, save){
+  const editor = document.getElementById(editorId);
+  if(!editor || !isLoggedIn) return;
+  const sel = window.getSelection();
+  let range = (sel.rangeCount && editor.contains(sel.getRangeAt(0).commonAncestorContainer))
+    ? sel.getRangeAt(0).cloneRange() : null;
+  if(!range){ range = document.createRange(); range.selectNodeContents(editor); range.collapse(false); }
+  /* 복사 칸·코드 안에는 걸지 않습니다 — 그대로 복사되어야 하는 글입니다 */
+  const host = range.commonAncestorContainer.nodeType === 1 ? range.commonAncestorContainer : range.commonAncestorContainer.parentNode;
+  if(host && host.closest && host.closest('.copy-box, .code-block, .code-embed, .html-embed')){
+    return;
+  }
+  const anchor = linkInRange(range, editor);
+  const picked = !range.collapsed && range.toString().trim() !== '';
+  plState = { editor, range, anchor, save, done:false };
+  const nameRow = document.getElementById('plNameRow');
+  const name = document.getElementById('plName');
+  const url = document.getElementById('plUrl');
+  document.getElementById('plHeading').innerText = anchor ? '링크 수정' : '링크 걸기';
+  document.getElementById('plRemoveBtn').style.display = anchor ? '' : 'none';
+  document.getElementById('plError').style.display = 'none';
+  /* 이름 칸: 고른 글자가 있으면 그 글자가 이름이라 숨깁니다 */
+  const showName = anchor ? true : !picked;
+  nameRow.classList.toggle('hide', !showName);
+  name.value = anchor ? anchor.textContent : '';
+  url.value = anchor ? (anchor.getAttribute('href') || '') : '';
+  openModal('modalPostLink');
+  setTimeout(()=>{
+    try{ const f = (showName && !anchor) ? name : url; f.focus(); f.select(); }catch(_){}
+  }, 30);
+}
+function bindLinkButton(btn, editorId){
+  if(!btn) return;
+  btn.addEventListener('mousedown', e=> e.preventDefault());
+  btn.addEventListener('click', ()=> openPostLink(editorId, null));
+}
+function makeLinkEl(href){
+  const a = document.createElement('a');
+  a.href = href;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  return a;
+}
+function unwrapLink(a){
+  const p = a.parentNode;
+  if(!p) return;
+  while(a.firstChild) p.insertBefore(a.firstChild, a);
+  p.removeChild(a);
+}
+function plRestore(){
+  const st = plState;
+  if(!st) return null;
+  st.editor.focus({preventScroll:true});
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  try{ sel.addRange(st.range); }catch(_){}
+  return st;
+}
+function plFinish(){
+  const st = plState;
+  if(!st) return;
+  st.done = true;
+  plState = null;
+  if(st.save) st.save();
+  /* 편집기의 저장 감지(arcEditSnapshot 등)가 바뀐 것을 알도록 */
+  st.editor.dispatchEvent(new Event('input', {bubbles:true}));
+}
+function placeCaretAfter(node, filler){
+  const sel = window.getSelection();
+  const r = document.createRange();
+  /* 새로 넣은 링크는 바로 뒤에 커서를 두면 이어 치는 글이 링크 안으로 들어가는
+     일이 있어, 뒤에 빈칸 하나를 두고 그 뒤에 커서를 놓습니다. 이미 있던 글을
+     감싸거나 고친 경우에는 글을 바꾸지 않도록 빈칸을 더하지 않습니다. */
+  let next = node.nextSibling;
+  if(!filler){ r.setStartAfter(node); r.collapse(true); sel.removeAllRanges(); sel.addRange(r); return; }
+  if(!(next && next.nodeType === 3 && /^[\s\u00a0]/.test(next.data))){
+    next = document.createTextNode('\u00a0');
+    node.parentNode.insertBefore(next, node.nextSibling);
+  }
+  r.setStart(next, 1); r.collapse(true);
+  sel.removeAllRanges(); sel.addRange(r);
+}
+function commitPostLink(){
+  const st = plState;
+  if(!st) return;
+  const href = normalizeCardLink(document.getElementById('plUrl').value);
+  if(!href){ document.getElementById('plError').style.display = 'block'; return; }
+  const nameShown = !document.getElementById('plNameRow').classList.contains('hide');
+  const nameVal = document.getElementById('plName').value.trim();
+  closeModal('modalPostLink');
+  plRestore();
+  if(st.anchor && st.anchor.isConnected){
+    st.anchor.setAttribute('href', href);
+    st.anchor.target = '_blank'; st.anchor.rel = 'noopener noreferrer';
+    const want = nameVal || href;
+    if(st.anchor.textContent !== want) st.anchor.textContent = want;
+    placeCaretAfter(st.anchor, false);
+  } else if(!st.range.collapsed && !nameShown){
+    const a = makeLinkEl(href);
+    /* 고른 구간 안에 이미 있던 링크는 풀고 새로 감쌉니다(링크 안의 링크 방지) */
+    const frag = st.range.extractContents();
+    frag.querySelectorAll && frag.querySelectorAll('a').forEach(unwrapLink);
+    a.appendChild(frag);
+    st.range.insertNode(a);
+    placeCaretAfter(a, false);
+  } else {
+    if(!st.range.collapsed) st.range.deleteContents();
+    const a = makeLinkEl(href);
+    a.textContent = nameVal || href;
+    st.range.insertNode(a);
+    placeCaretAfter(a, true);
+  }
+  plFinish();
+}
+function removePostLink(){
+  const st = plState;
+  if(!st) return;
+  closeModal('modalPostLink');
+  plRestore();
+  if(st.anchor && st.anchor.isConnected) unwrapLink(st.anchor);
+  plFinish();
+}
+document.getElementById('plSaveBtn')?.addEventListener('click', commitPostLink);
+document.getElementById('plRemoveBtn')?.addEventListener('click', removePostLink);
+['plUrl','plName'].forEach(id=>{
+  document.getElementById(id)?.addEventListener('keydown', (e)=>{
+    if(e.key === 'Enter' && !e.isComposing){ e.preventDefault(); commitPostLink(); }
+  });
+});
+/* ✕·취소·바깥 클릭·Escape 어느 것으로 닫혀도 커서를 원래 자리로 돌려 놓습니다 */
+(function(){
+  const ov = document.getElementById('modalPostLink');
+  if(!ov) return;
+  new MutationObserver(()=>{
+    if(ov.classList.contains('open') || !plState || plState.done) return;
+    plRestore();
+    plState = null;
+  }).observe(ov, {attributes:true, attributeFilter:['class']});
+})();
+
+/* ---- 링크 글자를 지우면 링크가 풀립니다 ----
+   쓰는 중인 칸 어디서든: 커서가 링크 안에 있거나(Backspace 는 바로 뒤,
+   Delete 는 바로 앞도) 고른 구간이 링크에 걸쳐 있을 때 Backspace·Delete 를
+   누르면, 먼저 그 링크를 풀어 평범한 글자로 되돌린 뒤 지우기를 그대로 합니다. */
+function linkBesideCaret(range, back){
+  let n = range.startContainer, off = range.startOffset;
+  if(n.nodeType === 3){
+    if(back ? off > 0 : off < n.data.length) return null;
+    let s = back ? n.previousSibling : n.nextSibling;
+    return s && s.nodeType === 1 && s.tagName === 'A' ? s : null;
+  }
+  const s = n.childNodes[back ? off - 1 : off];
+  return s && s.nodeType === 1 && s.tagName === 'A' ? s : null;
+}
+(function initLinkBreakKeys(){
+  document.addEventListener('keydown', (e)=>{
+    if(e.key !== 'Backspace' && e.key !== 'Delete') return;
+    if(e.isComposing) return;
+    const t = e.target;
+    if(!(t instanceof Element) || !t.isContentEditable) return;
+    const sel = window.getSelection();
+    if(!sel.rangeCount) return;
+    const r = sel.getRangeAt(0);
+    const editor = t.closest('[contenteditable="true"]') || t;
+    const hit = new Set();
+    const a1 = linkAround(r.startContainer, editor); if(a1) hit.add(a1);
+    const a2 = linkAround(r.endContainer, editor); if(a2) hit.add(a2);
+    if(r.collapsed){
+      const b = linkBesideCaret(r, e.key === 'Backspace'); if(b) hit.add(b);
+    } else {
+      editor.querySelectorAll('a').forEach(a=>{ try{ if(r.intersectsNode(a)) hit.add(a); }catch(_){} });
+    }
+    if(!hit.size) return;
+    let sc = r.startContainer, so = r.startOffset, ec = r.endContainer, eo = r.endOffset;
+    /* 커서가 링크 요소 자체를 가리키면 풀린 뒤의 자리로 옮겨 둡니다 */
+    const lift = (c, o)=> hit.has(c) ? [c.parentNode, Array.prototype.indexOf.call(c.parentNode.childNodes, c) + o] : [c, o];
+    [sc, so] = lift(sc, so); [ec, eo] = lift(ec, eo);
+    hit.forEach(unwrapLink);
+    try{
+      const nr = document.createRange();
+      nr.setStart(sc, so); nr.setEnd(ec, eo);
+      sel.removeAllRanges(); sel.addRange(nr);
+    }catch(_){}
+    /* 지우기는 브라우저 기본 동작에 맡깁니다 */
+  }, true);
+})();
+
+/* ============================================================
    PAIR
    ============================================================ */
 let currentPairFilter='all';
@@ -7613,6 +7826,7 @@ let currentLogViewId = null;
   /* 접기 — ARCHIVE 편집기와 같은 블록을 넣습니다 */
   const cbBtn2 = document.getElementById('logCopyBoxBtn');
   if(cbBtn2) cbBtn2.addEventListener('click', ()=> insertCopyBox('logContent'));
+  bindLinkButton(document.getElementById('logLinkInsBtn'), 'logContent');
   document.getElementById('logTocBtn')?.addEventListener('click', ()=> insertToc('logContent'));
   const foldBtn = document.getElementById('logFoldBtn');
   if(foldBtn) foldBtn.addEventListener('click', ()=> insertFoldBlock('logContent'));
@@ -11235,6 +11449,8 @@ function bindFreeToolbar(toolbar, editorId, save){
   /* 글자 크기는 숫자 칸(.rt-size)이라 여기서 묶지 않습니다 — initSizeBoxes */
   on('fold',     ()=> insertFoldBlock(editorId));
   on('copybox',  ()=> insertCopyBox(editorId));
+  const lnk = toolbar.querySelector('[data-rt="link"]');
+  if(lnk) lnk.addEventListener('click', ()=>{ enter(); openPostLink(editorId, save); });
   on('divider',  ()=>{ editor.focus(); document.execCommand('insertHTML', false, '<hr><br>'); });
   initFoldEnter(editorId);
   initCopyBoxKeys(editorId);
@@ -11286,6 +11502,8 @@ function fillMemoBox(editorId, obj, field, persist){
     if(to && to.classList && to.classList.contains('rt-size') && to.dataset.sizeFor === editorId) return;
     /* 색 고르기 창의 HEX 칸으로 갈 때도 마찬가지입니다 — 창이 기억해 둔 구간을 지킵니다 */
     if(to && to.closest && to.closest('.rt-cpick')) return;
+    /* 링크 창으로 갈 때도 다시 그리지 않습니다 — 기억해 둔 구간이 사라집니다 */
+    if(to && to.closest && to.closest('#modalPostLink')) return;
     paint();
   };
 }
@@ -11846,6 +12064,7 @@ document.getElementById('arcHlColor')?.addEventListener('input', (e)=>{
 initBlockquoteKeys('arcContentEditor');
 /* 구분선 삽입 (LOG 편집기와 같은 방식) */
 document.getElementById('arcCopyBoxBtn')?.addEventListener('click', ()=>{ insertCopyBox('arcContentEditor'); syncSwapEditMode(); });
+bindLinkButton(document.getElementById('arcLinkInsBtn'), 'arcContentEditor');
 document.getElementById('arcTocBtn')?.addEventListener('click', ()=> insertToc('arcContentEditor'));
 const arcHtmlBtn = document.getElementById('arcHtmlBtn');
 if(arcHtmlBtn){
