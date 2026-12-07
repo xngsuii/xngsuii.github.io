@@ -3096,7 +3096,7 @@ function paintMusicState(){
   const lp = document.getElementById('mbLp');
   const play = document.getElementById('mbPlay');
   if(lp) lp.classList.toggle('spinning', musicPlaying);
-  /* 글자(≪ ▶ ≫)와 그림을 둘 다 넣어 두고 모양마다 하나만 보입니다 — 심플만 그림을 씁니다.
+  /* 글자(≪ ▶ ≫)와 그림을 둘 다 넣어 둡니다 — 지금은 세 모양 모두 그림만 보입니다.
      **innerText 로 덮으면 그림이 지워집니다.** */
   if(play){
     play.innerHTML = '<span class="mb-glyph">' + (musicPlaying ? '❚❚' : '▶') + '</span>' +
@@ -3369,7 +3369,12 @@ function toggleMusicPlaylist(){
 }
 /* 여닫는 것은 LP 와 Esc 뿐입니다 — 바깥을 눌렀다고 닫으면 메뉴를 고르는
    순간 목록이 접히면서 화면이 위로 튀어 오릅니다(떠 있던 창일 때와 다릅니다). */
-bindOnce(document.getElementById('mbLp'), toggleMusicPlaylist);
+/* 미니에서는 레코드가 재생/멈춤 단추입니다(주인 지시) — 미니에는 단추도 목록도 없습니다 */
+bindOnce(document.getElementById('mbLp'), ()=>{
+  const lp = document.getElementById('mbLp');
+  if(lp && lp.closest('.music-block.mb-mini')) toggleMusic();
+  else toggleMusicPlaylist();
+});
 /* 심플에는 레코드가 없어 곡 이름이 그 일을 맡습니다 — 팝업에서도 같습니다
    (보통·미니의 팝업은 목록이 늘 펼쳐 있지만, 심플은 닫힌 채로 시작합니다) */
 (function(){
@@ -14559,7 +14564,10 @@ function normalizeWidgets(list){
       id,
       name: String(x.name || (builtin ? builtin.name : '위젯')).slice(0, 24),
       on: x.on !== false,
-      where: x.where === 'popup' ? 'popup' : 'sidebar',
+      /* **직접 만든 위젯은 늘 'page'** — 티스토리 위젯 같은 남의 코드는 스크립트를
+         걷어내는 사이드바에서도, 격리된 팝업 칸에서도 제대로 돌지 않아서 두 자리를
+         없앴습니다(주인 결정). 사이드바·팝업은 붙박이만 씁니다. */
+      where: builtin ? (x.where === 'popup' ? 'popup' : 'sidebar') : 'page',
       mobile: x.mobile !== false,
       icon: WG_ICONS[x.icon] ? x.icon : (builtin ? builtin.icon : 'box'),
       x: Number.isFinite(+x.x) ? +x.x : null,
@@ -14647,6 +14655,24 @@ function wgPaintCustom(w, el){
   if(el._wgSig === sig) return;      // 안 바뀌었으면 그대로 둡니다
   el._wgSig = sig;
   el.innerHTML = '';
+  el._wgRun = null;
+  if(w.where === 'page'){
+    /* **페이지에 그대로** — 티스토리 스킨에 붙여 넣는 것과 똑같이, 가두지도 격리하지도
+       않습니다. CSS 는 사이트 전체에 걸리고, 스크립트는 이 페이지의 권한으로 돕니다.
+       (그래서 고를 때 한 번 묻습니다 — wgSetWhere.) innerHTML 로 넣은 <script> 는
+       돌지 않으므로 지금은 걸어만 두고, 문서에 붙인 뒤 wgRunScripts 가 새로 지어 돌립니다. */
+    if(w.css){
+      const st = document.createElement('style');
+      st.textContent = w.css;
+      el.appendChild(st);
+    }
+    const body = document.createElement('div');
+    body.className = 'wg-custom-body';
+    body.innerHTML = w.html || '';
+    el.appendChild(body);
+    el._wgRun = Array.from(body.querySelectorAll('script'));
+    return;
+  }
   if(w.where === 'popup'){
     const f = document.createElement('iframe');
     f.className = 'wg-frame';
@@ -14673,6 +14699,31 @@ function wgPaintCustom(w, el){
   }
 }
 const WG_FRAME_FONT = "'Pretendard Variable', Pretendard, system-ui, sans-serif";
+/* 걸어 둔 스크립트를 차례대로 돌립니다. 바깥 파일(src)은 async=false 로 붙여야
+   적어 둔 순서대로 돕니다. **한 번 돈 스크립트는 되돌릴 수 없습니다** — 끄면 화면에서
+   빠지지만, 걸어 둔 처리기·타이머는 새로고침해야 완전히 사라집니다. */
+function wgRunScripts(el){
+  const list = el._wgRun;
+  if(!list || !el.isConnected) return;
+  el._wgRun = null;
+  list.forEach(old=>{
+    if(!old.parentNode) return;
+    const s = document.createElement('script');
+    Array.from(old.attributes).forEach(a=> s.setAttribute(a.name, a.value));
+    if(old.src) s.async = false;
+    s.textContent = old.textContent;
+    old.parentNode.replaceChild(s, old);
+  });
+}
+function wgPageHost(){
+  let h = document.getElementById('widgetPage');
+  if(!h){
+    h = document.createElement('div');
+    h.id = 'widgetPage';
+    document.body.appendChild(h);
+  }
+  return h;
+}
 /* 선택자 앞에 가둘 이름을 붙입니다. @규칙(@media 등)은 안쪽 선택자에 붙도록
    덩어리째 들여다보지 않고 통과시키고, 중괄호 깊이를 세어 **맨 바깥 선택자**만
    고칩니다. 완전한 CSS 파서는 아니지만, 바깥으로 새는 것을 막는 데는 충분합니다. */
@@ -14729,8 +14780,12 @@ function renderWidgets(){
     if(!show){ el.remove(); return; }
     wgPaintCustom(w, el);
     wgPaintBuiltin(w, el);
-    el.dataset.place = popup ? 'popup' : 'sidebar';
-    if(popup){
+    el.dataset.place = popup ? 'popup' : w.where;
+    if(w.where === 'page'){
+      const ph = wgPageHost();
+      if(el.parentNode !== ph) ph.appendChild(el);
+      safely('페이지 위젯', ()=> wgRunScripts(el));
+    }else if(popup){
       keep.add(w.id);
       wgPlacePopup(w, el, pops);
     }else{
@@ -15079,6 +15134,7 @@ function wgSetMin(id, min){
 }
 function wgSetWhere(id, where){
   const w = wgFind(id); if(!w) return;
+  if(!wgIsBuiltin(id)) return;       // 직접 만든 위젯은 늘 페이지에 붙습니다
   w.where = where === 'popup' ? 'popup' : 'sidebar';
   /* 사이드바로 돌아가면 '작게' 는 뜻이 없습니다 */
   if(w.where === 'sidebar') w.min = false;
@@ -15208,7 +15264,12 @@ function renderWidgetManage(){
     const on = row.querySelector('.wg-c-on');
     on.setAttribute('aria-checked', w.on ? 'true' : 'false');
     const where = row.querySelector('.wg-c-where');
-    where.textContent = w.where === 'popup' ? '팝업' : '사이드바';
+    where.textContent = w.where === 'popup' ? '팝업' : (w.where === 'page' ? '페이지' : '사이드바');
+    if(wgIsBuiltin(w.id)) where.title = '누르면 바뀌어요: 사이드바 ↔ 팝업';
+    else{
+      where.disabled = true;
+      where.title = '직접 추가한 위젯은 티스토리처럼 페이지에 그대로 붙어요. 자리는 그 코드가 정해요.';
+    }
     const mob = row.querySelector('.wg-c-mob');
     mob.textContent = w.mobile ? '폰 보임' : '폰 숨김';
     mob.classList.toggle('wg-chip-on', w.mobile);
@@ -15225,7 +15286,9 @@ function renderWidgetManage(){
     }
 
     on.addEventListener('click', ()=> wgSetOn(w.id, !w.on));
-    where.addEventListener('click', ()=> wgSetWhere(w.id, w.where === 'popup' ? 'sidebar' : 'popup'));
+    where.addEventListener('click', ()=>{
+      if(!where.disabled) wgSetWhere(w.id, w.where === 'popup' ? 'sidebar' : 'popup');
+    });
     mob.addEventListener('click', ()=>{ if(!mob.disabled) wgSetMobile(w.id, !w.mobile); });
     const optBtn = row.querySelector('.wg-c-opt');
     if(optBtn) optBtn.addEventListener('click', (e)=>{
@@ -15277,6 +15340,12 @@ function wgBuildPreview(w, row){
   row.classList.add('wg-row-open');
   const wrap = document.createElement('div');
   wrap.className = 'wg-prev';
+  if(!wgIsBuiltin(w.id)){
+    /* 페이지에 붙는 위젯은 스크립트가 돌아야 제 모습이 나오므로 견본을 그릴 수 없습니다 */
+    wrap.innerHTML = '<p class="wg-prev-none">페이지에 그대로 붙는 위젯이라 미리보기는 없어요. 켜 두면 실제 화면에서 바로 보여요.</p>';
+    row.appendChild(wrap);
+    return;
+  }
   wrap.innerHTML =
     '<div class="wg-prev-cell"><span class="wg-prev-tag">사이드바</span>' +
       '<div class="wg-prev-side"></div></div>' +
@@ -15495,7 +15564,7 @@ function wgBindAddForm(){
     }else{
       state.widgets.push({
         id: 'wg' + Date.now().toString(36) + Math.random().toString(36).slice(2,5),
-        name: name.slice(0,24), on:true, where:'sidebar', mobile:true,
+        name: name.slice(0,24), on:true, where:'page', mobile:true,
         icon:'box', x:null, y:null, min:false, html, css
       });
     }

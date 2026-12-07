@@ -687,6 +687,11 @@
   /* 직접 만든 위젯 */
   .wg-custom{position:relative;padding:0 0 16px;font-size:12px;color:var(--text);}
   .wg-custom-body{min-width:0;overflow-wrap:anywhere;}
+  /* 페이지에 그대로 붙인 위젯 — 자리는 그 코드가 정합니다(보통 position:fixed).
+     감싸는 칸은 아무 모양도 갖지 않습니다. */
+  #widgetPage .wg-custom{padding:0;position:static;font-size:inherit;color:inherit;}
+  #widgetPage .wg-custom-body{overflow-wrap:normal;}
+  .wg-prev-none{flex:1 1 100%;margin:0;padding:10px 0 4px;font-family:var(--mono);font-size:11px;color:var(--text-muted);}
   .wg-frame{display:block;width:100%;height:150px;border:0;background:transparent;}
   /* 데이터가 오기 전 — 비워 둡니다. visibility 인 까닭은 HOME 격자와 같습니다:
      자리를 남겨야 사이드바가 뒤늦게 밀려 내려가지 않습니다. */
@@ -899,10 +904,10 @@
   .music-block.mb-simple .mb-vol-wrap.vol-down .mb-vol-pop{bottom:auto;top:calc(100% + 6px);}
   .music-block.mb-simple .mb-vol{position:absolute;top:50%;left:50%;width:68px;margin:0;
     transform:translate(-50%,-50%) rotate(-90deg);}
-  /* 단추 그림 — 보통·미니는 글자(≪ ▶ ≫), 심플만 그림입니다 */
-  .mb-btn .mb-ico{display:none;}
-  .music-block.mb-simple .mb-btn .mb-glyph{display:none;}
-  .music-block.mb-simple .mb-btn .mb-ico{display:block;width:12px;height:12px;}
+  /* 단추 그림 — 세 모양 모두 심플의 그림(주인이 준 SVG)으로 통일했습니다.
+     글자(≪ ▶ ≫)는 마크업에 남아 있지만 보이지 않습니다. */
+  .mb-btn .mb-glyph{display:none;}
+  .mb-btn .mb-ico{display:block;width:12px;height:12px;}
   .music-block.mb-simple .mb-btn{width:20px;height:18px;opacity:.85;}
   .mb-ico .mb-ico-fill{fill:currentColor;}
   .mb-ico .mb-ico-bar{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:square;}
@@ -7047,3 +7052,30 @@ html.dock-instant .hm-dock svg{transition:none !important;}
   .cb-copy::before,.cb-swap .cb-swap-l{font-size:10.5px;}
   .copy-box{margin-bottom:31px;}
 }
+
+/* ---------- 뮤직 미니 — 2026-12-08 손질 (주인 지시) ----------
+   · 제목 아래에 아티스트를 작은 회색 글씨로: 감싼 칸(.mb-song-text)만 다시 살려
+     두 줄 세로 칸으로 만듭니다. 줄 순서(order:3)는 이제 그 칸이 맡습니다.
+   · 이전/다음 단추를 다시 보입니다(예전에는 재생만 남겼습니다).
+   · 팝업에서는 아래 곡 목록을 펼치지 않습니다. 그러면 음량 바를 위·아래로 띄울
+     자리가 없으므로(팝업은 overflow:hidden), 팝업에서는 단추 **왼쪽으로 가로**로 폅니다. */
+.music-block.mb-mini .mb-song-text{display:flex;flex-direction:column;justify-content:center;
+  order:3;flex:1 1 auto;min-width:0;gap:1px;}
+.music-block.mb-mini .mb-title{order:0;flex:none;width:100%;font-size:11.5px;}
+.music-block.mb-mini .mb-artist{display:block;width:100%;font-size:9.5px;line-height:1.2;color:var(--text-muted);}
+/* 미니는 제목·아티스트 · 음량 · 레코드만 남깁니다(주인 지시). NOW PLAYING 도,
+   이전·재생·다음 단추도 없고, **레코드를 누르면 재생/멈춤**입니다(main.js).
+   곡 목록도 펼치지 않습니다 — 사이드바에서도, 팝업에서도. */
+.music-block.mb-mini .mb-label,
+.music-block.mb-mini .mb-controls,
+.music-block.mb-mini .mb-playlist{display:none !important;}
+.music-block.mb-mini .mb-body{gap:10px;}
+.music-block.mb-mini .mb-lp{width:30px;height:30px;}
+.music-block.mb-mini .mb-lp, .wg-pop-body .music-block.mb-mini .mb-lp{pointer-events:auto;cursor:pointer;}
+/* 팝업 안에서 위아래 여백을 같게 — 몸통 윗여백이 10px 이라 아래도 10px */
+.wg-pop-body .music-block.mb-mini{padding-bottom:10px;}
+.music-block.mb-mini .mb-skip{display:flex;}
+.wg-pop-body .music-block.mb-mini .mb-playlist{display:none;}
+.wg-pop-body .music-block.mb-mini .mb-vol-wrap .mb-vol-pop{top:50%;bottom:auto;left:auto;right:calc(100% + 4px);
+  transform:translateY(-50%);width:84px;height:22px;}
+.wg-pop-body .music-block.mb-mini .mb-vol-wrap .mb-vol{transform:translate(-50%,-50%);}
