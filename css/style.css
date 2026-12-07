@@ -7036,3 +7036,14 @@ html.dock-instant .hm-dock svg{transition:none !important;}
 /* 이 창은 글 이름이 있을 때 '이름' 칸을 숨깁니다 */
 #modalPostLink h3{letter-spacing:0;}
 #modalPostLink .form-row.hide{display:none;}
+
+/* 글자 크기 칸에 커서가 있는 동안 고른 글을 선택과 같은 색으로 남겨 둡니다(initSizeBoxes) */
+::highlight(rt-size-keep){background-color:var(--accent);color:#fff;}
+/* 폰: 글 안 복사 칸의 COPY·SWITCH 를 한 단계 작게(35px → 26px) */
+@media (max-width:768px){
+  .cb-copy{padding:6.5px 11px;}
+  .cb-swap{padding:0 11px;}
+  .copy-box > .cb-count{height:26px;font-size:10.5px;}
+  .cb-copy::before,.cb-swap .cb-swap-l{font-size:10.5px;}
+  .copy-box{margin-bottom:31px;}
+}

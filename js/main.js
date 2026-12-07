@@ -3968,12 +3968,12 @@ function openPostLink(editorId, save){
   const anchor = linkInRange(range, editor);
   const picked = !range.collapsed && range.toString().trim() !== '';
   plState = { editor, range, anchor, save, done:false };
-  const nameRow = document.getElementById('plNameRow');
-  const name = document.getElementById('plName');
-  const url = document.getElementById('plUrl');
-  document.getElementById('plHeading').innerText = anchor ? '링크 수정' : '링크 걸기';
-  document.getElementById('plRemoveBtn').style.display = anchor ? '' : 'none';
-  document.getElementById('plError').style.display = 'none';
+  const nameRow = document.getElementById('pkNameRow');
+  const name = document.getElementById('pkName');
+  const url = document.getElementById('pkUrl');
+  document.getElementById('pkHeading').innerText = anchor ? '링크 수정' : '링크 걸기';
+  document.getElementById('pkRemoveBtn').style.display = anchor ? '' : 'none';
+  document.getElementById('pkError').style.display = 'none';
   /* 이름 칸: 고른 글자가 있으면 그 글자가 이름이라 숨깁니다 */
   const showName = anchor ? true : !picked;
   nameRow.classList.toggle('hide', !showName);
@@ -4038,10 +4038,10 @@ function placeCaretAfter(node, filler){
 function commitPostLink(){
   const st = plState;
   if(!st) return;
-  const href = normalizeCardLink(document.getElementById('plUrl').value);
-  if(!href){ document.getElementById('plError').style.display = 'block'; return; }
-  const nameShown = !document.getElementById('plNameRow').classList.contains('hide');
-  const nameVal = document.getElementById('plName').value.trim();
+  const href = normalizeCardLink(document.getElementById('pkUrl').value);
+  if(!href){ document.getElementById('pkError').style.display = 'block'; return; }
+  const nameShown = !document.getElementById('pkNameRow').classList.contains('hide');
+  const nameVal = document.getElementById('pkName').value.trim();
   closeModal('modalPostLink');
   plRestore();
   if(st.anchor && st.anchor.isConnected){
@@ -4075,9 +4075,9 @@ function removePostLink(){
   if(st.anchor && st.anchor.isConnected) unwrapLink(st.anchor);
   plFinish();
 }
-document.getElementById('plSaveBtn')?.addEventListener('click', commitPostLink);
-document.getElementById('plRemoveBtn')?.addEventListener('click', removePostLink);
-['plUrl','plName'].forEach(id=>{
+document.getElementById('pkSaveBtn')?.addEventListener('click', commitPostLink);
+document.getElementById('pkRemoveBtn')?.addEventListener('click', removePostLink);
+['pkUrl','pkName'].forEach(id=>{
   document.getElementById(id)?.addEventListener('keydown', (e)=>{
     if(e.key === 'Enter' && !e.isComposing){ e.preventDefault(); commitPostLink(); }
   });
@@ -5837,8 +5837,11 @@ function paintCbCount(box){
     el.setAttribute('contenteditable', 'false');
     box.appendChild(el);
   }
-  const n = [...copyBoxText(box).replace(/\n/g, '')].length;
-  el.textContent = n.toLocaleString('ko-KR') + '자';
+  /* 공백 뺀 글자 수 · 공백 포함 글자 수(줄바꿈은 둘 다 세지 않습니다) */
+  const txt = copyBoxText(box).replace(/\n/g, '');
+  const all = [...txt].length;
+  const bare = [...txt.replace(/\s/g, '')].length;
+  el.textContent = bare.toLocaleString('ko-KR') + '자 · 공백 포함 ' + all.toLocaleString('ko-KR') + '자';
 }
 
 /* ============================================================
@@ -11377,7 +11380,21 @@ function initSizeBoxes(){
       box.value = fmt(selectionFontSize(document.getElementById(id)));
       return ok;
     };
-    box.addEventListener('focus', ()=> box.select());
+    /* 숫자 칸에 커서가 가면 글 칸의 선택 표시가 사라져, 고른 것이 풀린 것처럼
+       보였습니다(주인 지적 — 실제로는 기억하고 있었습니다). 칸에 있는 동안
+       기억한 구간을 선택과 같은 색으로 칠해 둡니다(::highlight(rt-size-keep)). */
+    const keepOn = ()=>{
+      try{
+        const ed = document.getElementById(id);
+        const r = box._range;
+        if(window.CSS && CSS.highlights && r && !r.collapsed && ed && ed.contains(r.commonAncestorContainer))
+          CSS.highlights.set('rt-size-keep', new Highlight(r));
+      }catch(_){}
+    };
+    const keepOff = ()=>{ try{ if(window.CSS && CSS.highlights) CSS.highlights.delete('rt-size-keep'); }catch(_){} };
+    box._keepOn = keepOn;
+    box.addEventListener('focus', ()=>{ box.select(); keepOn(); });
+    box.addEventListener('blur', keepOff);
     /* 테두리 상자 안의 'px' 나 빈 자리를 눌러도 숫자 칸으로 갑니다. mousedown 을
        막고 직접 옮기는 까닭: 그냥 두면 상자를 누른 순간 글 칸에서 커서가 빠지고
        (어디로 가는지 모르는 채로) 메모 칸이 다시 그려져 기억한 구간이 사라집니다. */
@@ -11397,7 +11414,7 @@ function initSizeBoxes(){
       }else if(e.key === 'ArrowUp' || e.key === 'ArrowDown'){
         e.preventDefault();
         const d = e.key === 'ArrowUp' ? 1 : -1;
-        if(apply(b=> b + d)){ box.focus({preventScroll:true}); box.select(); }
+        if(apply(b=> b + d)){ box.focus({preventScroll:true}); box.select(); keepOn(); }
       }else if(e.key === 'Escape'){
         e.preventDefault();
         restore();             // 바꾸지 않고 글 칸으로 돌아갑니다
