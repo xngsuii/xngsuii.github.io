@@ -398,13 +398,22 @@
   .dd-row .dd-grip{cursor:grab;align-self:center;}
   .dd-row.dd-reordering{background:var(--surface);position:relative;z-index:1;}
   .dd-row.dd-reordering .dd-grip{cursor:grabbing;color:var(--accent);opacity:1;}
-  .dd-thumb{flex:none;width:44px;height:30px;border-radius:var(--radius-sm);
-    background:var(--surface-2) center/cover no-repeat;}
-  .dd-fields{flex:1;min-width:0;display:flex;flex-wrap:wrap;gap:5px;}
+  .dd-thumb{flex:none;width:44px;height:30px;border-radius:var(--radius-sm);padding:0;border:none;
+    background:var(--surface-2) center/cover no-repeat;position:relative;cursor:pointer;}
+  /* 썸네일이 곧 사진 단추 — 올리면 ＋ (스티커 미리보기와 같은 선 두 개) */
+  .dd-thumb::after{content:'';position:absolute;inset:0;opacity:0;transition:opacity .18s ease;
+    background:
+      linear-gradient(var(--text),var(--text)) center/12px 1.5px no-repeat,
+      linear-gradient(var(--text),var(--text)) center/1.5px 12px no-repeat,
+      rgba(255,255,255,.72);}
+  .dd-thumb:hover::after,.dd-thumb:focus-visible::after{opacity:1;}
+  /* 이름 · [날짜 삭제] · 한 줄 — 칸들이 삭제 단추의 오른쪽 끝까지 찹니다 */
+  .dd-fields{flex:1;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:5px;}
+  .dd-fields .dd-del{flex:none;height:auto;align-self:stretch;}
   .dd-fields input{font-family:var(--mono);font-size:11.5px;padding:5px 7px;color:var(--text);
     background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);}
-  .dd-name{flex:1 1 90px;min-width:0;}
-  .dd-date{flex:0 0 130px;}
+  .dd-name{flex:1 1 100%;min-width:0;}
+  .dd-date{flex:1 1 0;min-width:0;}
   .dd-note{flex:1 1 100%;}
   .dd-fields input:focus{outline:none;border-color:var(--accent);}
 
@@ -956,6 +965,8 @@
   #stickerModalHeading{letter-spacing:0;}
   .mm-file-row{display:flex;align-items:center;gap:10px;min-width:0;}
   /* 앨범아트 단추 — 고르면 그 그림이 단추 안에 들어갑니다(글자는 숨김) */
+  /* 파일 고르기·앨범아트는 고르는 단추라 외곽선을 둡니다(.btn-ghost 는 본래 선이 없음) */
+  #mmFileBtn,#mmCoverBtn{border-color:var(--border);}
   .mm-cover-btn{flex:none;}
   .mm-cover-btn.has-cover{width:34px;height:34px;padding:0;color:transparent;
     background:var(--surface-2) center/cover no-repeat;}
@@ -2252,6 +2263,21 @@
   .oc-label-box .meta-container{margin-bottom:0;}
   /* OC 라벨은 이름과 내용 사이를 조금 더 띄웁니다(PAIR 는 그대로, 주인 요청) */
   .oc-label-box .meta-row{gap:14px;}
+  /* 라벨 8칸 고정 — 세로 4 × 가로 2. 칸마다 라벨(작은 주황 굵은 글씨) 위, 값 아래.
+     줄 높이는 1fr 이라 사진 높이에서 이름·소개를 뺀 나머지를 네 줄이 나눠 갖습니다. */
+  .oc-info-main .pd-desc-box.oc-label-box{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;}
+  .oc-label-box .meta-container.meta-fixed{flex:1;display:grid;grid-template-columns:1fr 1fr;
+    grid-template-rows:repeat(4,minmax(0,1fr));column-gap:12px;row-gap:4px;}
+  .meta-fixed .meta-row{display:flex;flex-direction:column;justify-content:center;align-items:stretch;
+    gap:1px;padding:0;min-width:0;}
+  .meta-fixed .meta-label{min-width:0;font-size:9px;line-height:1.3;letter-spacing:.02em;}
+  .meta-fixed .meta-value{font-size:11.5px;line-height:1.35;}
+  .meta-fixed .meta-label,.meta-fixed .meta-value{display:block;white-space:nowrap;overflow:hidden;
+    text-overflow:ellipsis;}
+  body.logged-in .meta-fixed .meta-label,body.logged-in .meta-fixed .meta-value{text-overflow:clip;}
+  /* 편집 모드에서도 높이가 같도록 상자 테두리·여백 대신 칸마다 밑줄로 '적는 칸'임을 알립니다 */
+  body.logged-in .oc-info-main .oc-label-box{border-color:transparent;padding:0;}
+  body.logged-in .meta-fixed .meta-row{box-shadow:inset 0 -1px 0 var(--rule-soft);}
   /* 이름은 서브타이틀처럼 상자 없이 바탕 위에 바로 올립니다 (OC·PAIR 공통) */
   .oc-info-main .pd-name-input, .pd-info-col .pd-name-input,
   body.logged-in .oc-info-main .pd-name-input,
@@ -3101,6 +3127,10 @@
   .pd-info-col .pd-profile-info{display:flex;flex-direction:column;flex:1;min-height:0;}
   /* 남는 높이는 소개 칸이 가져가고, 더 길면 이 안에서만 스크롤됩니다 */
   .pd-info-col .pd-desc-box{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;}
+  /* 보기 모드: 글 칸의 min-height:60px(편집용 입력 자리)와 비어 있는 글 칸 앞 14px 를 거둡니다.
+     내용이 칸보다 짧은데도 이 둘 때문에 넘쳐 스크롤이 생겼습니다(주인 지적). */
+  body:not(.logged-in) .pd-info-col .pd-desc-box .profile-view-text{min-height:0;}
+  body:not(.logged-in) .pd-info-col .pd-desc-box .meta-container:has(+ .profile-view-text:empty){margin-bottom:0;}
   .pd-section{margin-bottom:22px;}
   .pd-section h4{font-family:var(--mono);font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:.06em;margin:0 0 24px;padding-bottom:8px;border-bottom:1px solid var(--border);}
   /* 제목과 추가 버튼을 한 줄에 놓는 머리줄.
@@ -4844,18 +4874,32 @@
   .sd-tool:hover{background:var(--surface-2);}
   .sd-tool.on{background:var(--accent);border-color:var(--accent);color:#fff;}
   /* 추가/편집 창 */
-  /* 미리보기가 위, 단추 두 개가 그 아래 한 줄 */
-  .st-pick-row{display:flex;flex-direction:column;align-items:flex-start;gap:8px;}
+  /* 미리보기 왼쪽, 좌우반전은 그 오른쪽(아래 끝 맞춤) — 아래에 두면 옆자리가 비어 보였습니다 */
+  .st-pick-row{display:flex;flex-direction:row;align-items:flex-end;gap:10px;}
   .st-pick-btns{display:flex;gap:8px;}
   .st-preview{width:74px;height:74px;flex:none;border:1px solid var(--border);background:var(--surface);
-    display:flex;align-items:center;justify-content:center;overflow:hidden;}
+    display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative;cursor:pointer;}
+  /* 올리면 ＋ — 글리프 대신 선 두 개를 그려 글꼴과 상관없이 가운데에 섭니다 */
+  .st-preview::after{content:'';position:absolute;inset:0;opacity:0;transition:opacity .18s ease;
+    background:
+      linear-gradient(var(--text),var(--text)) center/18px 1.5px no-repeat,
+      linear-gradient(var(--text),var(--text)) center/1.5px 18px no-repeat,
+      rgba(255,255,255,.72);}
+  .st-preview:hover::after,.st-preview:focus-visible::after{opacity:1;}
+  .st-preview:focus-visible{outline:1px solid var(--accent);outline-offset:2px;}
   .st-preview img{max-width:100%;max-height:100%;display:block;}
   .st-preview span{font-family:var(--mono);font-size:9.5px;color:var(--text-muted);}
   /* 좌우반전 단추는 켜졌는지가 보여야 해서 눌린 상태를 색으로 알립니다 */
+  /* 좌우반전·효과는 고르는 단추라 외곽선을 둡니다(.btn-ghost 는 본래 선이 없음) */
+  #stFlipBtn,.st-anim-row .btn-ghost{border-color:var(--border);}
+  #stFlipBtn{min-height:0;height:27px;padding:0 10px;font-size:10.5px;}
   #stFlipBtn.on{background:var(--accent);border-color:var(--accent);color:#fff;}
-  .st-line-add{display:flex;align-items:flex-start;gap:8px;}
+  .st-line-add{display:flex;align-items:center;gap:8px;}
   #stLineInput{flex:1;min-height:56px;font-family:var(--mono);font-size:12px;line-height:1.6;}
-  #stLineAddBtn{flex:none;}
+  #stLineAddBtn{flex:none;width:30px;height:30px;min-height:0;padding:0;display:inline-flex;
+    align-items:center;justify-content:center;border-color:var(--border);}
+  #stLineAddBtn .gf-ico{width:14px;height:14px;}
+  #stLineAddBtn:hover .gf-ico{stroke-width:2;}
   .st-line-list{display:flex;flex-direction:column;gap:4px;margin-top:8px;}
   .st-line-row{display:flex;align-items:flex-start;gap:8px;padding:6px 8px;
     border:1px solid var(--border);background:var(--surface);}

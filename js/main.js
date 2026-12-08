@@ -5025,11 +5025,25 @@ function bindMeta(elId, field, obj, persist){
   el.oninput=()=>{ if(!isLoggedIn)return; obj[field]=el.value; save(); };
 }
 let draggedMetaRow = null;
-function bindMetaContainer(elId, obj, persist){
+function bindMetaContainer(elId, obj, persist, fixed){
   // 라벨(::라벨 값) 전용 컨테이너. 본문과 완전히 독립된 레이어로 동작.
   const el=document.getElementById(elId);
   el.innerHTML = obj.metaHtml || '';
   repairMetaRows(el);
+  /* fixed = 칸 수 고정(OC 프로필 8칸). 끌기·지우기 단추를 떼고 모자란 칸을
+     빈 줄로 채웁니다. 저장 모양(.meta-row > .meta-label + .meta-value)은 같아
+     예전 글이 그대로 첫 칸부터 들어갑니다. */
+  el.classList.toggle('meta-fixed', !!fixed);
+  if(fixed){
+    el.querySelectorAll('.meta-drag, .meta-del').forEach(x=> x.remove());
+    let n = el.querySelectorAll('.meta-row').length;
+    for(; n < fixed; n++){
+      const row = document.createElement('div');
+      row.className = 'meta-row';
+      row.innerHTML = '<span class="meta-label"></span><span class="meta-value"></span>';
+      el.appendChild(row);
+    }
+  }
   el.querySelectorAll('.meta-label,.meta-value').forEach(span=>{ span.contentEditable = isLoggedIn ? 'true' : 'false'; });
   const persistFn = persist || savePair;
   el._saveMeta = ()=>{ obj.metaHtml = cleanMetaHtml(el); persistFn(); };
@@ -5106,10 +5120,16 @@ function repairMetaRows(el){
 function bindBodyText(elId, obj, persist){
   // 본문 전용 영역. 라벨과 완전히 분리되어 일반적인 줄바꿈 동작만 수행.
   const el=document.getElementById(elId);
-  el.innerHTML = obj.intro || '';
+  /* 글을 다 지우면 contenteditable 이 <br> 하나를 남깁니다. 그대로 두면 칸이
+     ':empty' 가 아니라서 보기 모드에 빈 줄과 여백이 남아 스크롤이 생겼습니다
+     (4 · CAMILLE 캐릭터 쪽). 보이는 글이 없으면 빈 글로 다룹니다 — 그리기는
+     저장값을 건드리지 않고, 다음 저장부터 '' 로 적힙니다. */
+  const blank = h=> !/<(img|hr|iframe|video|table)\b/i.test(h || '') &&
+    !(h || '').replace(/<br\s*\/?>|<\/?(div|p|span)[^>]*>|&nbsp;|\s/gi, '');
+  el.innerHTML = blank(obj.intro) ? '' : obj.intro;
   el.contentEditable = isLoggedIn ? 'true' : 'false';
   const persistFn = persist || savePair;
-  const save = ()=>{ obj.intro=el.innerHTML; persistFn(); };
+  const save = ()=>{ obj.intro = blank(el.innerHTML) ? '' : el.innerHTML; persistFn(); };
   el.onblur=()=>{ if(!isLoggedIn)return; save(); };
   el._saveMeta = save;
 }
@@ -11565,7 +11585,7 @@ function fillOcDetail(o){
 
   bindMeta('ocProfileName','name',o.profile, saveOc);
   bindMeta('ocProfileSub','subtitle',o.profile, saveOc);
-  bindMetaContainer('ocMeta', o.profile, saveOc);
+  bindMetaContainer('ocMeta', o.profile, saveOc, 8);
   renderOcKeywords(o);
   OC_THEME_HOST.idx = 0;
   renderThemeSongs(OC_THEME_HOST);
@@ -16270,6 +16290,7 @@ function initSoundPane(){
 
 /* ---- 사이드바 ---- */
 const NAV_NAME_SLOTS = [
+  { key:'home',    def:'Home'    },
   { key:'pair',    def:'Pair'    },
   { key:'oc',      def:'OC'      },
   { key:'archive', def:'Archive' },
@@ -16315,6 +16336,7 @@ function navName(key){
    읽으므로 여기서 다시 그리면 둘 다 따라옵니다. */
 function applyNavNames(){
   const set = (sel, text)=>{ const el = document.querySelector(sel); if(el) el.innerText = text; };
+  set('.nav-item[data-view="home"]', navName('home'));
   set('.nav-item[data-view="pair"]', navName('pair'));
   set('.nav-item[data-view="oc"]', navName('oc'));
   set('.nav-item[data-view="archive"]', navName('archive'));
@@ -16462,7 +16484,8 @@ function normalizeLookCfg(v){
            home: normalizeHomeScene(v && v.home) };
 }
 var HOME_SCENES = [ { key:'aquarium', name:'수족관' }, { key:'blackhole', name:'블랙홀' }, { key:'iris', name:'붓꽃' }, { key:'astronaut', name:'우주인' }, { key:'photo', name:'사진' } ];
-var HOME_STYLES = [ { key:'ascii', name:'아스키' }, { key:'halftone', name:'하프톤' } ];
+/* 툰은 Three.js 로 그리는 3D — 지금은 수족관만 그 길이 있고, 다른 장면은 아스키로 그립니다 */
+var HOME_STYLES = [ { key:'ascii', name:'아스키' }, { key:'halftone', name:'하프톤' }, { key:'toon', name:'툰' } ];
 var HOME_BGS    = [ { key:'none', name:'없음' }, { key:'grid', name:'격자' }, { key:'scan', name:'스캔라인' } ];
 /* 배너 비율 — 가로형(2.6:1) / 정방형(1:1, 위아래로 늘어남). 사진에도 적용됩니다. */
 var HOME_SHAPES = [ { key:'wide', name:'가로형' }, { key:'square', name:'정방형' } ];
@@ -16931,15 +16954,13 @@ function renderDdayManage(){
     row.innerHTML =
       /* 순서 바꾸기 손잡이 — 위젯 목록의 :: 와 같은 모양·같은 방식(포인터로 끌기) */
       '<button class="wg-grip dd-grip" type="button" title="끌어서 순서 바꾸기"><span aria-hidden="true">::</span></button>' +
-      '<span class="dd-thumb"></span>' +
+      /* 썸네일이 곧 사진 단추입니다(올리면 ＋) — 사진 단추를 따로 두지 않습니다 */
+      '<button class="dd-thumb" type="button" title="사진 추가·변경"></button>' +
       '<span class="dd-fields">' +
         '<input type="text" class="dd-name" placeholder="이름" maxlength="30" />' +
         '<input type="date" class="dd-date" />' +
-        '<input type="text" class="dd-note" placeholder="한 줄" maxlength="60" />' +
-      '</span>' +
-      '<span class="wg-row-ctl">' +
-        '<button class="wg-chip dd-photo" type="button">사진</button>' +
         '<button class="wg-chip wg-c-del dd-del" type="button">삭제</button>' +
+        '<input type="text" class="dd-note" placeholder="한 줄" maxlength="60" />' +
       '</span>';
     const th = row.querySelector('.dd-thumb');
     const u = (it.photo && it.photo.src) ? imgUrl(it.photo.src) : '';
@@ -16958,7 +16979,7 @@ function renderDdayManage(){
       el.addEventListener('change', commit);
       el.addEventListener('keydown', (e)=> e.stopPropagation());
     });
-    row.querySelector('.dd-photo').addEventListener('click', ()=> ddayPickPhoto(it));
+    th.addEventListener('click', ()=> ddayPickPhoto(it));
     row.querySelector('.dd-del').addEventListener('click', async ()=>{
       if(!(await siteConfirm('이 디데이를 지울까요?'))) return;
       state.ddays = (state.ddays || []).filter(x=> x !== it);
@@ -19073,7 +19094,12 @@ function initStickers(){
     renderStickers();
   });
 
-  document.getElementById('stPickBtn').addEventListener('click', ()=>{
+  /* 미리보기 칸이 곧 '이미지 고르기' 단추입니다 (올리면 ＋) */
+  const stPrevBox = document.getElementById('stPreview');
+  stPrevBox.addEventListener('keydown', e=>{
+    if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); stPrevBox.click(); }
+  });
+  stPrevBox.addEventListener('click', ()=>{
     const input = document.createElement('input');
     input.type = 'file'; input.accept = 'image/*';
     input.onchange = async ()=>{

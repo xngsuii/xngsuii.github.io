@@ -162,17 +162,157 @@
     return F;
   }
 
-  /* opt = {def(장면), mode, bg, t, dt, field, pointer, snapshot} */
+
+  /* ---------- 툰 렌더링 (Three.js) ----------
+     장면이 def.toon = {bg, line?, create(THREE) → {scene, camera, update(c)}, overlay?(g, c)} 를
+     주면 '툰' 그리기에서 칸 대신 진짜 3D 로 그립니다. 주지 않은 장면은 아스키로 그립니다.
+     Three.js 는 **툰을 고른 순간에만** 불러옵니다(index.html 의 import map → jsDelivr).
+     그리는 길: 장면을 깊이 텍스처가 붙은 렌더 타깃에 두 배 크기로 그리고 → 화면 한 장짜리
+     셰이더가 깊이·윤곽이 끊기는 자리에 선을 긋고 → 그 결과를 배너 캔버스(2D)에 줄여 붙입니다.
+     두 배로 그려 줄이는 것이 계단 없애기(안티앨리어싱)입니다. 2D 캔버스에 붙이므로 크기 맞추기,
+     멈춤, 미리보기, 배경 무늬는 아스키와 똑같은 길을 탑니다. */
+  var TOON_SS = 2;             // 두 배로 그려 줄이기
+  var TOON_LINE_PX = 1.3;      // 선 굵기(화면 px)
+  var TOON = { T:null, loading:false, failed:false, cbs:[], gl:null, rt:null, post:null, inst:{} };
+  function toonEnsure(cb){
+    if(TOON.T) return cb(TOON.T);
+    if(TOON.failed) return;
+    TOON.cbs.push(cb);
+    if(TOON.loading) return;
+    TOON.loading = true;
+    import('three').then(function(T){
+      TOON.T = T;
+      var list = TOON.cbs; TOON.cbs = [];
+      list.forEach(function(f){ try{ f(T); }catch(e){ console.error(e); } });
+    }).catch(function(e){ TOON.failed = true; TOON.loading = false; console.warn('[home-scene] three.js 를 불러오지 못했어요', e); });
+  }
+  function toonSetup(T){
+    if(TOON.gl) return;
+    var gl = new T.WebGLRenderer({ alpha:true, antialias:false, preserveDrawingBuffer:true });
+    gl.setPixelRatio(1);
+    gl.setClearColor(0x000000, 0);
+    var rt = new T.WebGLRenderTarget(2, 2, { depthTexture: new T.DepthTexture(2, 2) });
+    var cam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    var mat = new T.ShaderMaterial({
+      uniforms: { tColor:{ value:rt.texture }, tDepth:{ value:rt.depthTexture }, texel:{ value:new T.Vector2() },
+                  near:{ value:0.1 }, far:{ value:50 }, thick:{ value:2 }, lineColor:{ value:new T.Color() },
+                  ht:{ value:0 }, pitch:{ value:6 }, cBase:{ value:new T.Color() }, cDot:{ value:new T.Color() },
+                  cHi:{ value:new T.Color() }, cEye:{ value:new T.Color() }, cLit:{ value:new T.Color() }, litAt:{ value:2 }, litMid:{ value:2 } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: [
+        'uniform sampler2D tColor; uniform sampler2D tDepth; uniform vec2 texel;',
+        'uniform float near; uniform float far; uniform float thick; uniform vec3 lineColor;',
+        'uniform float ht; uniform float pitch; uniform vec3 cBase; uniform vec3 cDot; uniform vec3 cHi; uniform vec3 cEye; uniform vec3 cLit; uniform float litAt; uniform float litMid;',
+        'varying vec2 vUv;',
+        'float lin(vec2 uv){ float z = texture2D(tDepth, uv).r * 2.0 - 1.0; return 2.0 * near * far / (far + near - z * (far - near)); }',
+        'void main(){',
+        '  vec4 c = texture2D(tColor, vUv);',
+        '  float d0 = lin(vUv);',
+        '  float e = 0.0;',
+        '  for(int i = 0; i < 8; i++){',
+        '    float a = float(i) * 0.7853982;',
+        '    vec2 o = vec2(cos(a), sin(a)) * texel * thick;',
+        '    vec4 cn = texture2D(tColor, vUv + o);',
+        /* 바깥 윤곽: 내가 바탕이고 이웃이 물체면 선(선이 물체 바깥쪽에 놓입니다) */
+        '    if(c.a < 0.5 && cn.a > 0.5) e = 1.0;',
+        /* 안쪽 선: 둘 다 물체인데 이웃이 꽤 앞에 있으면 — 뒤에 있는 쪽에 선을 긋습니다 */
+        '    if(c.a > 0.5 && cn.a > 0.5){ float dn = lin(vUv + o); if(d0 - dn > 0.018 * d0) e = 1.0; }',
+        '  }',
+        /* 망점(def.toon.halftone): 면은 한 가지 색(cBase)으로 평평하게 칠하고, **그늘에만**
+           화면에 고정된 격자의 점(cDot)을 찍습니다 — 어두울수록 점이 큼, 밝은 면은 점 없이 민색.
+           만화 인쇄의 스크린톤 그림자입니다. 장면은 재질을 회색 밝기로만 칠해 두고(색은 여기서
+           입힘), 아주 어두운 것(0)은 눈·입 속, 순백(1)은 반짝임으로 칩니다. */
+        '  vec4 o4 = c;',
+        '  if(ht > 0.5 && c.a > 0.5){',
+        '    float tone = pow(max(c.r, max(c.g, c.b)), 0.4545);',
+        '    if(tone < 0.05) o4 = vec4(cEye, 1.0);',
+        '    else if(c.r > 0.995 && c.g > 0.995 && c.b > 0.995) o4 = vec4(cHi, 1.0);',
+        /* 가장 밝은 명암 단은 따로 고른 밝은 색(halftone.lit)으로 평평하게 — 없으면 litAt 2 라 안 걸림 */
+        '    else if(tone > litAt) o4 = vec4(cLit, 1.0);',
+        /* 하이라이트 둘레(litMid ~ litAt): 면 색 위에 하이라이트 색 점 — 덩어리 경계를 점으로 풀기 */
+        '    else if(tone > litMid){',
+        '      vec2 f2 = fract(gl_FragCoord.xy / pitch) - 0.5;',
+        '      float aa2 = 0.9 / pitch;',
+        '      float d2 = 1.0 - smoothstep(0.24 - aa2, 0.24 + aa2, length(f2));',
+        '      o4 = vec4(mix(cBase, cLit, d2), 1.0);',
+        '    }',
+        '    else {',
+        '      vec2 f = fract(gl_FragCoord.xy / pitch) - 0.5;',
+        '      float s = 1.0 - smoothstep(0.38, 0.86, tone);',
+        '      float r = 0.56 * sqrt(s);',
+        '      float aa = 0.9 / pitch;',
+        '      float dt = r < 0.03 ? 0.0 : 1.0 - smoothstep(r - aa, r + aa, length(f));',
+        '      o4 = vec4(mix(cBase, cDot, dt), 1.0);',
+        '    }',
+        '  }',
+        '  gl_FragColor = mix(o4, vec4(lineColor, 1.0), e);',
+        '  #include <colorspace_fragment>',
+        '}'
+      ].join('\n'),
+      depthTest:false, depthWrite:false
+    });
+    var quad = new T.Mesh(new T.PlaneGeometry(2, 2), mat);
+    var ps = new T.Scene(); ps.add(quad);
+    TOON.gl = gl; TOON.rt = rt; TOON.post = { scene:ps, cam:cam, mat:mat };
+  }
+  /* 툰으로 한 장 그려 2D 캔버스 g 에 붙입니다. 아직 Three.js 가 없으면 불러오기를 걸고
+     false — 오면 retry() 로 다시 그립니다. */
+  function toonPaint(g, def, id, dim, c, retry){
+    if(!TOON.T){ toonEnsure(function(){ if(retry) retry(); }); return false; }
+    var T = TOON.T;
+    toonSetup(T);
+    var inst = TOON.inst[id];
+    if(!inst) inst = TOON.inst[id] = def.toon.create(T);
+    inst.update(c);
+    toonDraw(g, def.toon, inst.scene, inst.camera, c.W, c.H, dim.k);
+    return true;
+  }
+  /* 3D 장면 하나를 선·망점까지 입혀 2D 캔버스에 붙입니다. look = {line, halftone?} —
+     배너와 모델 확인 페이지(dev/model.html)가 같은 길로 그려 겉모습이 똑같습니다. */
+  function toonDraw(g, look, scene, camera, W, H, k){
+    var T = TOON.T;
+    toonSetup(T);
+    var c = { W:W, H:H }, dim = { k:k }, def = { toon: look }, inst = { scene:scene, camera:camera };
+    var pw = Math.max(2, Math.round(c.W * dim.k * TOON_SS)), ph = Math.max(2, Math.round(c.H * dim.k * TOON_SS));
+    var gl = TOON.gl, rt = TOON.rt, P = TOON.post;
+    if(gl.domElement.width !== pw || gl.domElement.height !== ph){ gl.setSize(pw, ph, false); rt.setSize(pw, ph); }
+    gl.setRenderTarget(rt); gl.clear(); gl.render(inst.scene, inst.camera);
+    var u = P.mat.uniforms;
+    u.texel.value.set(1 / pw, 1 / ph);
+    u.near.value = inst.camera.near; u.far.value = inst.camera.far;
+    u.thick.value = (def.toon.lineW || TOON_LINE_PX) * dim.k * TOON_SS;   // 선 굵기(화면 px) — 장면마다
+    u.lineColor.value.set(def.toon.line || '#24160f');
+    u.thick.value = def.toon.line === null ? 0 : u.thick.value;   // 선 끔(확인 페이지)
+    var ht = def.toon.halftone;
+    u.ht.value = ht ? 1 : 0;
+    if(ht){
+      u.pitch.value = (ht.pitch || 3) * dim.k * TOON_SS;      // 점 간격(화면 px) → 렌더 px
+      u.cLit.value.set(ht.lit || ht.base); u.litAt.value = ht.lit ? (ht.litAt || 0.9) : 2; u.litMid.value = ht.lit && ht.litMid ? ht.litMid : 2;
+      u.cBase.value.set(ht.base); u.cDot.value.set(ht.dot); u.cHi.value.set(ht.hi || ht.dot); u.cEye.value.set(ht.eye || def.toon.bg);
+    }
+    gl.setRenderTarget(null); gl.clear(); gl.render(P.scene, P.cam);
+    g.save();
+    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+    g.drawImage(gl.domElement, 0, 0, c.W, c.H);
+    g.restore();
+  }
+
+  /* opt = {def(장면), mode, bg, t, dt, field, pointer, snapshot, id, retry} */
   function paint(canvas, opt, dim){
     dim = dim || sizeCanvas(canvas);
     var def = opt.def;
     if(!dim || !def) return;
     var W = dim.W, H = dim.H, mode = opt.mode || 'ascii', ramp = def.ramp || RAMP;
+    /* 툰은 장면이 3D 길(def.toon)을 줄 때만 — 아니면 아스키로 */
+    var toon = mode === 'toon' && def.toon && !TOON.failed;
+    if(mode === 'toon' && !toon) mode = 'ascii';
     /* 아스키는 글자가 가늘어 같은 색이라도 하프톤 점보다 어둡게 보입니다 — 장면이 palAscii 를 주면 그쪽 */
     var PAL = (mode === 'ascii' && def.palAscii) || def.pal;
     var g = canvas.getContext('2d');
     g.setTransform(dim.k, 0, 0, dim.k, 0, 0);
-    g.fillStyle = def.bg; g.fillRect(0, 0, W, H);
+    g.fillStyle = (toon && def.toon.bg) || def.bg; g.fillRect(0, 0, W, H);
+    /* 배경 무늬 선 — 어두운 바탕에는 흰 선, 툰의 밝은 바탕에는 검은 선 */
+    var ink = toon ? '0,0,0' : '255,255,255';
     /* 칸 크기 — 폭에 비례(기본 가로 60칸). 세밀한 장면은 def.cells 로 칸을 더 잘게(우주인),
        def.minCell 은 아주 좁은 배너에서도 지킬 가장 작은 칸(px) */
     var cs = Math.max(def.minCell || 3, W / ((mode === 'ascii' && def.cellsAscii) || def.cells || 60));
@@ -182,19 +322,24 @@
     var gx = (W / 2) % cs - cs, gy = (H / 2) % cs - cs;
     if(opt.bg === 'grid'){
       // 격자 — 칸 경계마다 아주 옅은 선
-      g.fillStyle = 'rgba(255,255,255,.045)';
+      g.fillStyle = 'rgba(' + ink + ',.045)';
       for(var lx = gx + cs; lx < W; lx += cs) g.fillRect(Math.round(lx), 0, 1 / dim.k, H);
       for(var ly = gy + cs; ly < H; ly += cs) g.fillRect(0, Math.round(ly), W, 1 / dim.k);
     }else if(opt.bg === 'scan'){
       // 스캔라인 — 3px 마다 옅은 가로줄 + 7초에 한 번 위에서 아래로 지나가는 옅은 띠
-      g.fillStyle = 'rgba(255,255,255,.035)';
+      g.fillStyle = 'rgba(' + ink + ',.035)';
       for(var sy = 0; sy < H; sy += 3) g.fillRect(0, sy, W, 1);
       var bandY = ((opt.t || 0) % 7) / 7 * (H + 40) - 20;
       var grd = g.createLinearGradient(0, bandY - 14, 0, bandY + 14);
-      grd.addColorStop(0, 'rgba(255,255,255,0)'); grd.addColorStop(.5, 'rgba(255,255,255,.022)'); grd.addColorStop(1, 'rgba(255,255,255,0)');
+      grd.addColorStop(0, 'rgba(' + ink + ',0)'); grd.addColorStop(.5, 'rgba(' + ink + ',.022)'); grd.addColorStop(1, 'rgba(' + ink + ',0)');
       g.fillStyle = grd; g.fillRect(0, bandY - 14, W, 28);
     }
 
+    if(toon){
+      var tc = { W:W, H:H, t:opt.t || 0, dt:opt.dt || 0, snapshot:!!opt.snapshot };
+      if(toonPaint(g, def, opt.id || state.scene, dim, tc, opt.retry) && def.toon.overlay) def.toon.overlay(g, tc);
+      return;
+    }
     var cols = Math.ceil((W - gx) / cs), rows = Math.ceil((H - gy) / cs), n = cols * rows;
     var F = opt.field ? stepField(opt.field, cols, rows, cs, opt.pointer, opt.dt || 0, gx, gy, W, H) : null;
     var buf = { cols:cols, rows:rows, z:new Float32Array(n).fill(1e9), b:new Float32Array(n),
@@ -267,6 +412,7 @@
   function draw(dt){
     if(!state.cv || !state.def) return;
     paint(state.cv, { def: state.def, mode: state.mode, bg: state.bg, t: state.t, dt: dt || 0,
+                      id: state.scene, retry: function(){ draw(0); wake(); },
                       field: REDUCED ? null : state.field,
                       /* 커서 둘레 비키기·물결은 장면이 원할 때만(pointerFx:false 면 끔 — 등장 모임은 그대로) */
                       pointer: state.def.pointerFx === false ? null : state.pointer }, state.dim);
@@ -359,7 +505,7 @@
   /* SETTING 값 반영 — h = {scene, style, bg} */
   function configure(h){
     h = h || {};
-    state.mode = h.style === 'halftone' ? 'halftone' : 'ascii';
+    state.mode = h.style === 'halftone' || h.style === 'toon' ? h.style : 'ascii';
     state.bg = h.bg === 'grid' || h.bg === 'scan' ? h.bg : 'none';
     var id = h.scene || 'aquarium';
     if(id === 'photo'){ state.scene = 'photo'; unmount(); return; }
@@ -374,12 +520,14 @@
     loadScene(id, function(def){
       var dim = sizeCanvas(cv);
       if(!dim) return;
-      paint(cv, { def: def, snapshot: true, t: def.snapshotT || 2,
-                  mode: h.style === 'halftone' ? 'halftone' : 'ascii',
+      paint(cv, { def: def, snapshot: true, t: def.snapshotT || 2, id: id,
+                  retry: function(){ snapshot(cv, h); },
+                  mode: h.style === 'halftone' || h.style === 'toon' ? h.style : 'ascii',
                   bg: h.bg === 'grid' || h.bg === 'scan' ? h.bg : 'none' }, dim);
     });
   }
   window.HomeScene = { mount: mount, configure: configure, snapshot: snapshot, register: register,
+    toon: { ensure: toonEnsure, draw: toonDraw },
     burst: function(){
       if(!state.cv || REDUCED) return;
       if(state.def){ state.field.burst = true; wake(); } else state.wantBurst = true;   // 장면 파일이 오면 그때
