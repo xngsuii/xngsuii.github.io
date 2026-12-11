@@ -9438,14 +9438,17 @@ function animateGalleryPageChange(direction, applyChange){
   const ghost = grid.cloneNode(true);
   ghost.removeAttribute('id');
   ghost.className = 'gallery-grid gallery-grid-ghost';
-  ghost.style.left  = (gridRect.left - wrapRect.left) + 'px';
-  ghost.style.top   = (gridRect.top  - wrapRect.top)  + 'px';
+  /* 90% 확대(.app-window zoom) 안이라 화면 px 를 uiScale 로 나눠 씁니다 — 안 나누면
+     나가는 쪽이 90% 로 작아졌다가 사라졌습니다(주인 지적). */
+  const zk = (typeof uiScale === 'function' ? uiScale() : 1) || 1;
+  ghost.style.left  = (gridRect.left - wrapRect.left) / zk + 'px';
+  ghost.style.top   = (gridRect.top  - wrapRect.top) / zk + 'px';
   /* **높이도 함께 못박아야 합니다.** 상세 화면의 격자는 줄을 1fr 세 개로
      나누고 남는 높이를 flex 로 받는데, 복제본은 position:absolute 라
      flex 도 1fr 도 기댈 곳이 없습니다. 폭만 주면 줄 높이가 내용까지
      쪼그라들어, 넘어가는 동안 나가는 쪽이 납작하게 눌려 보였습니다. */
-  ghost.style.height = gridRect.height + 'px';
-  ghost.style.width = gridRect.width + 'px';
+  ghost.style.height = gridRect.height / zk + 'px';
+  ghost.style.width = gridRect.width / zk + 'px';
   wrap.appendChild(ghost);
 
   applyChange();  // 새 페이지를 실제 그리드에 렌더
@@ -9455,8 +9458,8 @@ function animateGalleryPageChange(direction, applyChange){
   const horiz = !!(galleryHost && galleryHost.horizontal);
   const axis = horiz ? 'X' : 'Y';
   const dist = horiz
-    ? Math.max(120, wrap.clientWidth  || gridRect.width  || 320)
-    : Math.max(120, wrap.clientHeight || gridRect.height || 320);
+    ? Math.max(120, wrap.clientWidth  || gridRect.width / zk || 320)
+    : Math.max(120, wrap.clientHeight || gridRect.height / zk || 320);
   grid.style.transition  = 'none';
   grid.style.transform   = `translate${axis}(${direction*dist}px)`;
   ghost.style.transition = 'none';

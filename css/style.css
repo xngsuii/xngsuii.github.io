@@ -2275,6 +2275,9 @@
   .meta-fixed .meta-label,.meta-fixed .meta-value{display:block;white-space:nowrap;overflow:hidden;
     text-overflow:ellipsis;}
   body.logged-in .meta-fixed .meta-label,body.logged-in .meta-fixed .meta-value{text-overflow:clip;}
+  /* 비어 있어도 한 줄 자리를 지킵니다 — 제목 없이 값만 적으면 값이 위로 올라가 다른 칸과 어긋났습니다(주인) */
+  .meta-fixed .meta-label{min-height:1.3em;}
+  .meta-fixed .meta-value{min-height:1.35em;}
   /* 편집 모드에서도 높이가 같도록 상자 테두리·여백 대신 칸마다 밑줄로 '적는 칸'임을 알립니다 */
   body.logged-in .oc-info-main .oc-label-box{border-color:transparent;padding:0;}
   body.logged-in .meta-fixed .meta-row{box-shadow:inset 0 -1px 0 var(--rule-soft);}
@@ -4983,7 +4986,7 @@
     .drawer-backdrop.open{display:block;}
     .sidebar{position:fixed;left:0;top:0;width:270px;max-width:84vw;height:100vh;height:100dvh;
       z-index:60;transform:translateX(-100%);transition:transform .25s ease;
-      border-right:1px solid var(--border);box-shadow:6px 0 24px rgba(0,0,0,.25);
+      border-right:1px solid var(--border);   /* 그림자 없음 — 닫힌 서랍의 그림자가 화면 왼쪽 끝에 비쳐 보였습니다(주인) */
       padding:22px 16px calc(20px + env(safe-area-inset-bottom));overscroll-behavior:contain;}
     .sidebar.open{transform:none;}
     /* 뮤직 위젯과 저장 용량은 서랍 바닥에 붙습니다.
