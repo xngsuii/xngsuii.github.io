@@ -6788,10 +6788,16 @@ function caretBeforeTailBr(sel, range, box){
   sel.removeAllRanges(); sel.addRange(r);
   return r;
 }
+/* <br> 을 글자 마디 **끝**에 넣으면 insertNode 가 그 마디를 쪼개며 빈 글자 마디를
+   하나 남깁니다. 예전에는 그 빈 마디만 보고 "뒤에 아무것도 없다"고 여겨 자리지키
+   <br> 을 새로 붙였는데, 그 뒤에는 이미 자리지키가 있었습니다 — 둘째 줄부터
+   글 끝에서 친 엔터가 **두 줄**이 된 까닭입니다(주인 지적, 2026-12-14. 쟰 값:
+   'abc<br>d<br>' 의 d 끝에서 엔터 한 번 → 'abc<br>d<br><br><br>').
+   빈 글자 마디는 모두 걷어 내고, 그 뒤에 진짜 마디가 없을 때만 새로 붙입니다. */
 function placeCursorAfterBr(sel, br){
   let next = br.nextSibling;
-  if(!next || (next.nodeType===3 && !next.data)){
-    if(next) next.remove();
+  while(next && next.nodeType===3 && !next.data){ const n = next.nextSibling; next.remove(); next = n; }
+  if(!next){
     next = document.createElement('br');
     br.parentNode.insertBefore(next, br.nextSibling);
   }
@@ -6846,16 +6852,15 @@ function cbIsBox(node){
    건너뛴 끝에 상자가 없으면 null 을 돌려주므로, 평범한 <br> 지우기는
    예전 그대로 브라우저가 맡습니다. 상자를 지운 뒤 빈 줄은 남겨 둡니다 —
    커서가 지금 서 있는 줄이라 같이 없애면 커서가 튑니다. */
+/* 위 설명은 예전 판단이고, 주인이 뒤집었습니다(2026-12-14): 상자와 커서 사이에
+   빈 줄이 있으면 지우기는 **그 빈 줄**을 지워야 합니다. 빈 줄을 건너뛰어 상자를
+   통째로 날리니 "줄 사이에 줄바꿈이 있는데 상자가 혼자 지워진다"는 지적이
+   나왔습니다. 이제는 공백뿐인 글자 마디만 건너뛰고, <br> 을 만나면 손을 뗍니다
+   — 빈 줄은 브라우저가 평범하게 지우고, 그다음 한 번 더 누르면 상자에 닿습니다. */
 function cbBoxNear(range, root, back){
   let n = cbAdjacentNode(range, root, back);
-  for(let hop = 0; n && hop <= 2; hop++){
-    if(cbIsBox(n)) return n;
-    const skippable = (n.nodeType === 1 && n.tagName === 'BR')
-                   || (n.nodeType === 3 && !n.data.trim());
-    if(!skippable) return null;
-    n = back ? n.previousSibling : n.nextSibling;
-  }
-  return null;
+  while(n && n.nodeType === 3 && !n.data.trim()) n = back ? n.previousSibling : n.nextSibling;
+  return cbIsBox(n) ? n : null;
 }
 /* 칸 안에서 그 끝에 닿아 있는지 — 제목 맨 앞 / 내용 맨 끝 */
 function cbAtEdgeInside(range, back){
@@ -6870,24 +6875,59 @@ function cbAtEdgeInside(range, back){
 }
 function initCopyBoxKeys(editorId){
   const editor = document.getElementById(editorId);
-  if(!editor) return;
+  if(!editor || editor._cbKeys) return;
+  editor._cbKeys = true;
+  /* ---- 지운 상자 되돌리기(Ctrl+Z) ----
+     상자는 브라우저의 지우기 명령으로 지우면 껍데기(빈 제목 칸)가 남아 깨지므로
+     직접 떼어 냅니다. 그 대신 브라우저의 되돌리기 기록에는 남지 않아, Ctrl+Z 로
+     돌아오지 않았습니다(주인 지적). 떼어 낸 **바로 그 마디**와 자리를 기억해
+     두었다가, 그 뒤 아무것도 고치지 않은 채 Ctrl+Z 를 누르면 제자리에 다시
+     꽂습니다. 같은 마디를 같은 자리에 돌려놓으므로 DOM 이 지우기 전과 똑같아져서,
+     그다음 Ctrl+Z 는 브라우저의 기록대로 이어집니다. 다른 편집(input)이 끼면
+     기억은 버립니다 — 그 편집을 되돌리는 것이 먼저이기 때문입니다. */
+  editor.addEventListener('input', ()=>{ editor._cbUndo = null; });
+  editor.addEventListener('keydown', (e)=>{
+    if(!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || (e.key !== 'z' && e.key !== 'Z')) return;
+    const u = editor._cbUndo;
+    if(!u) return;
+    editor._cbUndo = null;
+    if(!u.parent.isConnected || !editor.contains(u.parent)) return;
+    e.preventDefault();
+    u.parent.insertBefore(u.node, (u.next && u.next.parentNode === u.parent) ? u.next : null);
+    const r = document.createRange();
+    r.setStartAfter(u.node); r.collapse(true);
+    const s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+  });
   editor.addEventListener('keydown', (e)=>{
     if(e.key !== 'Backspace' && e.key !== 'Delete') return;
     const sel = window.getSelection();
     if(!sel.rangeCount) return;
     const range = sel.getRangeAt(0);
-    if(!range.collapsed) return;              // 골라 놓고 지우는 것은 그대로 둡니다
     if(!editor.contains(range.startContainer)) return;
     const back = e.key === 'Backspace';
 
-    if(cbAtEdgeInside(range, back)){ e.preventDefault(); return; }
-
-    const node = cbBoxNear(range, editor, back);
-    if(!node) return;
+    /* 상자 하나만 통째로 골라 둔 상태 — 그 상자를 지웁니다 */
+    let node = null;
+    if(!range.collapsed){
+      const c = range.startContainer;
+      if(c === range.endContainer && c.nodeType === 1 && range.endOffset - range.startOffset === 1
+         && cbIsBox(c.childNodes[range.startOffset])) node = c.childNodes[range.startOffset];
+      if(!node) return;                       // 그 밖에 골라 놓고 지우는 것은 그대로 둡니다
+    }else{
+      if(cbAtEdgeInside(range, back)){ e.preventDefault(); return; }
+      const near = cbBoxNear(range, editor, back);
+      if(!near) return;
+      e.preventDefault();
+      /* 상자 바로 다음 줄 맨 앞(Delete 는 바로 앞 줄 끝)에서 누를 때만 상자를
+         지웁니다 — 사진·코드블록을 지우는 것과 같습니다. 빈 줄이 하나라도 끼어
+         있으면 cbBoxNear 가 상자를 찾지 않아 그 빈 줄만 지워집니다. */
+      node = near;
+    }
     e.preventDefault();
     /* 지운 자리에 커서를 둡니다 */
     const parent = node.parentNode;
     const idx = Array.prototype.indexOf.call(parent.childNodes, node);
+    editor._cbUndo = {node, parent, next:node.nextSibling};
     node.remove();
     const r2 = document.createRange();
     r2.setStart(parent, Math.min(idx, parent.childNodes.length));

@@ -206,7 +206,7 @@
     --panel-w:min(1600px, 88vw, 78dvh * 5 / 3);
     --panel-h:calc(var(--panel-w) * var(--panel-ratio-h) / var(--panel-ratio-w));
     --trim-gap:18px;   /* 패널 모서리에서 재단선까지 */
-    --trim-len:20px;   /* 재단선 한 획의 길이 */
+    --trim-len:15px;   /* 재단선 한 획의 길이 (20 → 15, 주인 요청 2026-12-14) */
     /* 사이드바 폭과 본문 왼쪽 여백은 재단선이 자리를 잡는 데도 쓰이므로
        여기서 한 번만 정합니다. .sidebar 와 .main 이 이 값을 받아 씁니다 —
        한쪽만 고치면 왼쪽 재단선이 엉뚱한 자리에 섭니다. */
